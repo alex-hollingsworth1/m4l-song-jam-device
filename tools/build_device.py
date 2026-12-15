@@ -145,6 +145,11 @@ def big_button(box_id, value, rect, x, size, m, patch_y=300, **extra):
     wire("m_" + box_id, "out")
 
 
+def svg_picture(svg):
+    """live.text attributes that draw an SVG in place of text, in the current text colour."""
+    return {"usepicture": 1, "pictures": [svg, svg], "remapsvgcolors": 1, "usesvgviewbox": 1}
+
+
 def icon(svg):
     """live.text attributes that draw an SVG in the button's text colour."""
     return {
@@ -392,7 +397,7 @@ def big_view():
     big_button("song", "SONG", [20, 80, 335, 110], 10, 44.0, "reqsong")
     big_button("jam", "JAM", [365, 80, 335, 110], 100, 44.0, "reqjam")
     big_button("cancel", "CANCEL", [20, 435, 220, 50], 190, 20.0, "cancel")
-    big_button("prev", "PREV", [250, 435, 220, 50], 370, 20.0, "prev")
+    big_button("prev", "RESTART", [250, 435, 220, 50], 370, 20.0, "prev", **icon("icon_restart.svg"))
     big_button("next", "NEXT", [480, 435, 220, 50], 280, 20.0, "next")
     obj("route", "route song jam", 3, 3, 110, 95)
     wire("in_5", "route")
@@ -453,7 +458,9 @@ button("b_song", "SONG", "Request Song", "Song", [6, 6, 47, 30], 20, 14.0)
 button("b_jam", "JAM", "Request Jam", "Jam", [56, 6, 46, 30], 100, 14.0)
 button("b_toggle", "TOGGLE", "Song Jam Toggle", "Toggle", [6, 39, 96, 18], 180)
 button("b_cancel", "CANCEL", "Cancel Pending", "Cancel", [6, 60, 96, 18], 260)
-button("b_prev", "PREV", "Manual Previous", "Prev", [6, 81, 46, 18], 660)
+# Restarts the current section. The message is still "prev" inside the code. The icon takes
+# the device theme's text colour, so it matches the other device buttons.
+button("b_prev", "RESTART", "Restart Section", "Restart", [6, 81, 46, 18], 660, **svg_picture("icon_restart.svg"))
 button("b_next", "NEXT", "Manual Next", "Next", [56, 81, 46, 18], 340)
 button("b_rescan", "RESCAN", "Rescan Set", "Rescan", [6, 129, 96, 18], 420)
 for b, m, x in [

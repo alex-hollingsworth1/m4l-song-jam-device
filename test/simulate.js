@@ -2,7 +2,7 @@
 // notifications, transport. This tests the router's logic only, not Ableton's behaviour.
 const fs = require('fs'), vm = require('vm'), path = require('path'), assert = require('assert');
 const SRC = fs.readFileSync(path.join(__dirname, '../device/song_jam_router.js'), 'utf8');
-const NAMES = { 3:'INTRO-JAM-1',5:'INTRO-JAM-2',6:'INTRO',8:'VERSE-1-JAM',10:'VERSE 1',12:'CHORUS-1-JAM',14:'CHORUS 1',16:'VERSE-INTERLUDE-JAM',17:'VERSE INTERLUDE',19:'VERSE-2-JAM',20:'VERSE 2',22:'CHORUS-2-JAM',23:'CHORUS 2',25:'BREAKDOWN-JAM',26:'BREAKDOWN',28:'CHORUS-3-JAM',29:'CHORUS-3-DRUM-AND-BASS',30:'CHORUS 3',32:'OUTRO-1-JAM',33:'OUTRO 1',35:'OUTRO-JAM',36:'OUTRO 2',7:'VERSE-1-VOX-SAMPLES' };
+const NAMES = { 3:'INTRO-JAM-1',5:'INTRO-JAM',6:'INTRO',8:'VERSE-1-JAM',10:'VERSE 1',12:'CHORUS-1-JAM',14:'CHORUS 1',16:'VERSE-INTERLUDE-JAM',17:'VERSE INTERLUDE',19:'VERSE-2-JAM',20:'VERSE 2',22:'CHORUS-2-JAM',23:'CHORUS 2',25:'BREAKDOWN-JAM',26:'BREAKDOWN',28:'CHORUS-3-JAM',29:'CHORUS-3-JAM-DRUM-AND-BASS',30:'CHORUS 3',32:'OUTRO-1-JAM',33:'OUTRO 1',35:'OUTRO-2-JAM',36:'OUTRO 2',7:'_VERSE-1-VOX-SAMPLES' };
 const MAPPED = [3,5,6,8,10,12,14,16,17,19,20,22,23,25,26,28,29,30,32,33,35,36];
 
 function makeLive(opts = {}) {
@@ -224,30 +224,50 @@ test('Lamp requests after commit apply to the incoming section and refuse END', 
   L = makeLive(); start(L, 35); L.adv(1); L.ctx.reqsong(); L.adv(100);
   assert.deepStrictEqual(seq(L), [35]); assert.ok(L.out[4].includes('END'));
 });
-test('PREV launches the previous green scene at the next bar, once, then auto-advances', () => {
-  const L = makeLive({ lens: { 14: 32, 10: 16 } }); start(L, 14); L.adv(5.2); L.ctx.prev(); L.adv(0.2); L.ctx.prev(); L.adv(3);
-  assert.deepStrictEqual(seq(L), [14, 10]); assert.strictEqual(L.log[1][1], 8); assert.strictEqual(L.out[0], 'VERSE 1');
-  L.adv(16); assert.deepStrictEqual(seq(L), [14, 10, 14]); assert.strictEqual(L.log[2][1], 24);
+test('RESTART waits for the end of the section, then plays it again with its full count', () => {
+  const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(5.2); L.ctx.prev(); L.adv(1);
+  assert.deepStrictEqual(seq(L), [14], 'no launch at the next bar'); assert.strictEqual(L.out[2], 'CHORUS 1 (repeat)');
+  L.adv(26); assert.deepStrictEqual(seq(L), [14, 14]); assert.strictEqual(L.log[1][1], 32);
+  L.adv(30); assert.deepStrictEqual(seq(L), [14, 14], 'used up: no second repeat');
+  L.adv(3); assert.deepStrictEqual(seq(L), [14, 14, 17]); assert.strictEqual(L.log[2][1], 64);
 });
-test('PREV from a JAM section goes to the section before it, and clears the JAM request', () => {
-  const L = makeLive({ lens: { 12: 16, 10: 32 } }); start(L, 12); L.adv(1); L.ctx.reqsong(); L.ctx.prev(); L.adv(4);
-  assert.deepStrictEqual(seq(L), [12, 10]); assert.strictEqual(L.out[1], 'SONG');
+test('RESTART: a second press cancels it, and a double-sent press counts once', () => {
+  let L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.prev(); L.adv(1); L.ctx.prev(); L.adv(31);
+  assert.deepStrictEqual(seq(L), [14, 17]);
+  L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.prev(); L.ctx.prev(); L.adv(31);
+  assert.deepStrictEqual(seq(L), [14, 14]);
 });
-test('PREV on Intro is refused without an error, and the song carries on', () => {
+test('RESTART and SONG / JAM: the most recent press wins', () => {
+  let L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.prev(); L.adv(1); L.ctx.reqjam(); L.adv(31);
+  assert.deepStrictEqual(seq(L), [14, 12]);
+  L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.reqjam(); L.adv(1); L.ctx.prev(); L.adv(31);
+  assert.deepStrictEqual(seq(L), [14, 14]); assert.strictEqual(L.out[1], 'SONG');
+});
+test('RESTART in a JAM relaunches it at the loop end, clears a SONG request, then keeps looping', () => {
+  const L = makeLive({ lens: { 12: 16 } }); start(L, 12); L.adv(1); L.ctx.reqsong(); L.adv(1); L.ctx.prev(); L.adv(15);
+  assert.deepStrictEqual(seq(L), [12, 12]); assert.strictEqual(L.log[1][1], 16); assert.strictEqual(L.out[1], 'JAM');
+  L.adv(40); assert.deepStrictEqual(seq(L), [12, 12]); assert.strictEqual(L.routerFires, 1);
+});
+test('RESTART works on Intro and Intro JAM', () => {
   for (const scene of [6, 5]) {
-    const L = makeLive({ lens: { 6: 16, 5: 16 } }); start(L, scene); L.adv(1); L.ctx.prev(); L.adv(1);
-    assert.deepStrictEqual(seq(L), [scene]); assert.ok(L.out[4].startsWith('BEGINNING'));
+    const L = makeLive({ lens: { 6: 16, 5: 16 } }); start(L, scene); L.adv(1); L.ctx.prev(); L.adv(16);
+    assert.deepStrictEqual(seq(L), [scene, scene]);
   }
 });
-test('CANCEL and Stop both clear a waiting PREV', () => {
-  let L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.prev(); L.ctx.cancel(); L.adv(4);
+test('RESTART does nothing while the device is off', () => {
+  const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.ctx.enabled(0); L.adv(1); L.ctx.prev(); L.adv(40);
   assert.deepStrictEqual(seq(L), [14]);
+});
+test('CANCEL and Stop both clear a waiting RESTART', () => {
+  let L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.prev(); L.ctx.cancel(); L.adv(32);
+  assert.deepStrictEqual(seq(L), [14, 17]);
   L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.prev(); L.stop(); L.playing = 1; L.adv(4);
   assert.deepStrictEqual(seq(L), [14]);
 });
-test('PREV while a launch is locked is ignored', () => {
-  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(31.5); L.ctx.prev(); L.adv(1);
-  assert.deepStrictEqual(seq(L), [14, 17]); assert.strictEqual(L.routerFires, 1);
+test('RESTART after a launch is locked is refused with a message, not silently lost', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(31.5); L.ctx.prev();
+  assert.strictEqual(L.ctx.S.status, 'Too late: launch already locked'); L.adv(33);
+  assert.deepStrictEqual(seq(L), [14, 17, 20]); assert.strictEqual(L.routerFires, 2);
 });
 test('Moved scenes are found by name: your 2-scene shift launches the right scenes', () => {
   const L = makeLive({ lens: { 6: 16, 10: 32, 14: 32, 12: 16 }, removeFirst: 2 }); assert.strictEqual(L.ctx.S.armed, true);
@@ -260,17 +280,80 @@ test('Scene names match despite case and spaces', () => {
   const L = makeLive({ names: { 14: ' chorus 1 ' } }); assert.strictEqual(L.ctx.S.armed, true); start(L, 14); L.adv(1);
   assert.strictEqual(L.out[0], 'CHORUS 1');
 });
+test('A number joined to the name matches its JAM: TRANSITION1 with TRANSITION-1-JAM', () => {
+  const L = makeLive({ names: { 16: 'TRANSITION-1-JAM', 17: 'TRANSITION1' } }); assert.strictEqual(L.ctx.S.armed, true);
+  const sec = L.ctx.SECTIONS.find(s => s.song === 17); assert.strictEqual(sec.jam, 16);
+});
 test('A missing song scene name disarms and names the scene; nothing launches', () => {
   const L = makeLive({ names: { 14: 'CHORUS ONE' } }); assert.strictEqual(L.ctx.S.armed, false);
   L.ctx.tick(); assert.strictEqual(L.out[4], 'SCENE NOT FOUND: CHORUS 1');
   start(L, 6); L.adv(100); assert.deepStrictEqual(seq(L), [6]);
 });
-test('A duplicated scene name disarms', () => {
-  const L = makeLive({ names: { 2: 'VERSE 1' } }); assert.strictEqual(L.ctx.S.armed, false);
+test('A repeated SONG name is its own section, in scene order, with its nearest JAM', () => {
+  const L = makeLive({ names: { 16: 'CHORUS 1 JAM', 17: 'CHORUS 1' } }); assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.MAP[12].sec, L.ctx.MAP[14].sec); assert.strictEqual(L.ctx.MAP[16].sec, L.ctx.MAP[17].sec);
+  start(L, 14); L.adv(64); assert.deepStrictEqual(seq(L), [14, 17, 20]);
+  const M = makeLive({ names: { 16: 'CHORUS 1 JAM', 17: 'CHORUS 1' } }); start(M, 17); M.adv(1); M.ctx.toggle(); M.adv(31);
+  assert.deepStrictEqual(seq(M), [17, 16]);
 });
-test('A missing alternative JAM only warns', () => {
-  const L = makeLive({ names: { 29: 'OTHER' } }); assert.strictEqual(L.ctx.S.armed, true);
-  assert.ok(L.warnings.some(w => w.includes('CHORUS-3-DRUM-AND-BASS')));
+test('A JAM exactly between two same-named SONG scenes belongs to the one below', () => {
+  const L = makeLive({ names: { 12: 'VERSE-1-JAM', 14: 'VERSE 1' } }); assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.MAP[12].sec, L.ctx.MAP[14].sec); assert.strictEqual(L.ctx.MAP[8].sec, L.ctx.MAP[10].sec);
+});
+test('A repeated JAM name in one section becomes an alternative JAM; repeated ignored scenes are fine', () => {
+  const L = makeLive({ names: { 3: 'INTRO JAM', 1: '_FX', 2: '_FX' } }); assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.MAP[3].sec, L.ctx.MAP[6].sec); assert.strictEqual(L.ctx.MAP[5].sec, L.ctx.MAP[6].sec);
+});
+test('A JAM with no SONG scene disarms and names it', () => {
+  const L = makeLive({ names: { 36: 'OUTRO TWO' } }); assert.strictEqual(L.ctx.S.armed, false);
+  L.ctx.tick(); assert.strictEqual(L.out[4], 'SCENE NOT FOUND: OUTRO 2');
+});
+test('Brackets and other punctuation are ignored when matching a JAM to its section', () => {
+  const L = makeLive({ names: { 3: '', 6: 'INTRO(BUILD)', 5: 'INTRO (BUILD) JAM' } }); assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.SECTIONS[0].name, 'INTRO(BUILD)'); assert.strictEqual(L.ctx.SECTIONS[0].jam, 5);
+  start(L, 6); L.adv(1); assert.strictEqual(L.out[0], 'INTRO(BUILD)'); L.ctx.toggle(); L.adv(31);
+  assert.deepStrictEqual(seq(L), [6, 5]);
+});
+test('Divider scenes such as * and --- are ignored, even when repeated', () => {
+  const L = makeLive({ names: { 1: '*', 2: '*', 4: '---', 9: ' * ' } }); assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.SECTIONS.length, 10);
+});
+test('A section without a JAM stays in the song order', () => {
+  const L = makeLive({ names: { 25: '' } }); start(L, 23); L.adv(70);
+  assert.deepStrictEqual(seq(L), [23, 26, 30]);
+});
+test('JAM is refused in a section without one, and the song still advances', () => {
+  const L = makeLive({ names: { 25: '' } }); start(L, 26); L.adv(1); L.ctx.toggle(); L.ctx.tick();
+  assert.strictEqual(L.out[4], 'No JAM for this section'); L.ctx.reqjam(); L.adv(31);
+  assert.deepStrictEqual(seq(L), [26, 30]);
+});
+test('A press locked into a section without a JAM is refused', () => {
+  const L = makeLive({ names: { 25: '' } }); start(L, 23); L.adv(31.5); L.ctx.toggle(); L.adv(1);
+  assert.deepStrictEqual(seq(L), [23, 26]); L.adv(32); assert.deepStrictEqual(seq(L), [23, 26, 30]);
+});
+test('A named scene without the _ prefix becomes a section', () => {
+  const L = makeLive({ names: { 7: 'VERSE-1-VOX-SAMPLES' } }); start(L, 6); L.adv(32 + 32 + 1);
+  assert.deepStrictEqual(seq(L), [6, 7, 10]);
+});
+test('Sections come from scene names in set order; other scenes are ignored', () => {
+  const L = makeLive();
+  assert.deepStrictEqual(Array.from(L.ctx.SECTIONS, s => s.song), [6,10,14,17,20,23,26,30,33,36]);
+  assert.deepStrictEqual(Array.from(L.ctx.SECTIONS[7].jamAlts), [29]); assert.strictEqual(L.ctx.SECTIONS[7].jam, 28);
+  assert.ok(!L.ctx.MAP[7]);
+});
+test('With no plain JAM, the topmost JAM is the default', () => {
+  const L = makeLive({ names: { 5: 'INTRO-JAM-2' } });
+  assert.strictEqual(L.ctx.SECTIONS[0].jam, 3); assert.deepStrictEqual(Array.from(L.ctx.SECTIONS[0].jamAlts), [5]);
+});
+test('A [N] tag sets bars and is ignored for matching', () => {
+  const L = makeLive({ names: { 14: 'CHORUS 1 [4]' }, lens: { 14: 32 } }); assert.strictEqual(L.ctx.S.armed, true);
+  start(L, 14); L.adv(1); assert.strictEqual(L.out[0], 'CHORUS 1'); L.adv(16);
+  assert.deepStrictEqual(seq(L), [14, 17]); assert.strictEqual(L.log[1][1], 16);
+});
+test('A set with no sections disarms', () => {
+  const names = {}; for (const k of Object.keys(NAMES)) names[k] = '';
+  const L = makeLive({ names }); assert.strictEqual(L.ctx.S.armed, false); L.ctx.tick();
+  assert.strictEqual(L.out[4], 'NO SECTIONS FOUND');
 });
 test('The alternative JAM is followed as JAM of its section', () => {
   const L = makeLive({ lens: { 3: 16 } }); start(L, 3); L.adv(1);
@@ -340,17 +423,22 @@ test('Title: renaming updates the display, and removing the tag clears it, witho
   assert.strictEqual(L.out[6], 'NEW NAME'); rename(L, 2, 'NOTES'); assert.strictEqual(L.out[6], '--');
   assert.strictEqual(L.ctx.S.armed, true); L.adv(32); assert.deepStrictEqual(seq(L), [14, 17]);
 });
-test('Title: several tagged scenes use the first and warn', () => {
-  const L = makeLive({ names: { 1: 'SONG: FIRST', 2: 'SONG: SECOND' } });
-  assert.strictEqual(L.out[6], 'FIRST'); assert.ok(L.warnings.some(w => w.includes("2 scenes start with SONG:")));
+test('Title: several songs in one set, each section shows its own song title', () => {
+  const L = makeLive({ names: { 1: 'SONG: FIRST', 18: 'SONG:SECOND' }, lens: { 14: 16, 17: 16 } });
+  assert.strictEqual(L.out[6], 'FIRST'); assert.ok(!L.warnings.some(w => w.includes('SONG:')));
+  start(L, 14); L.ctx.tick(); assert.strictEqual(L.out[6], 'FIRST');
+  L.adv(17); assert.deepStrictEqual(seq(L), [14, 17]); assert.strictEqual(L.out[6], 'FIRST');
+  L.adv(16); assert.deepStrictEqual(seq(L), [14, 17, 20]); assert.strictEqual(L.out[6], 'SECOND');
+  L.stop(); assert.strictEqual(L.out[6], 'SECOND');
+  rename(L, 18, 'SONG: SECOND TAKE'); assert.strictEqual(L.out[6], 'SECOND TAKE');
 });
 test('Title: moved by a scene change, it is found again on RESCAN', () => {
-  const L = makeLive({ names: { 4: 'SONG: SUPERFLY' } }); assert.strictEqual(L.ctx.S.titleScene, 4); L.insertScene(); L.ctx.tick(); L.ctx.rescan(); L.ctx.tick();
-  assert.strictEqual(L.out[6], 'SUPERFLY'); assert.strictEqual(L.ctx.S.titleScene, 5);
+  const L = makeLive({ names: { 4: 'SONG: SUPERFLY' } }); assert.strictEqual(L.ctx.S.titles[0].scene, 4); L.insertScene(); L.ctx.tick(); L.ctx.rescan(); L.ctx.tick();
+  assert.strictEqual(L.out[6], 'SUPERFLY'); assert.strictEqual(L.ctx.S.titles[0].scene, 5);
 });
-test('Title: never part of the song, so PREV from Intro is still refused', () => {
-  const L = makeLive({ names: { 2: 'SONG: SUPERFLY' }, lens: { 6: 16 } }); start(L, 6); L.adv(1); L.ctx.prev(); L.adv(1);
-  assert.deepStrictEqual(seq(L), [6]); assert.ok(L.out[4].startsWith('BEGINNING'));
+test('Title: never part of the song, so RESTART on Intro repeats Intro, not the title scene', () => {
+  const L = makeLive({ names: { 2: 'SONG: SUPERFLY' }, lens: { 6: 16 } }); start(L, 6); L.adv(1); L.ctx.prev(); L.adv(16);
+  assert.deepStrictEqual(seq(L), [6, 6]);
 });
 
 // ---- mixer.js ----
@@ -491,4 +579,18 @@ test('Device switches: the window M and the device switch stay in sync both ways
 });
 test('Device switches: ignored before the device has loaded, e.g. Live restoring saved values', () => {
   const M = makeMixer(SET()); M.ctx.active(0, 0); assert.deepStrictEqual(M.log, []);
+});
+test('A rename while stopped rescans by itself', () => {
+  const L = makeLive(); assert.strictEqual(L.ctx.MAP[7], undefined);
+  rename(L, 7, 'VERSE 1 JAM VOX'); assert.strictEqual(L.ctx.MAP[7].kind, 'jam');
+  assert.strictEqual(L.ctx.MAP[7].sec, L.ctx.MAP[10].sec); assert.strictEqual(L.ctx.S.armed, true);
+});
+test('A rename while playing keeps the running sections and rescans at Stop', () => {
+  const L = makeLive(); start(L, 10); L.adv(1); rename(L, 7, 'VERSE 1 JAM VOX');
+  assert.strictEqual(L.ctx.MAP[7], undefined); assert.strictEqual(L.out[4], 'Scene renamed: updates at Stop');
+  L.adv(40); assert.deepStrictEqual(seq(L), [10, 14]);
+  L.stop(); assert.strictEqual(L.ctx.MAP[7].kind, 'jam');
+});
+test('A name observer reporting an unchanged name does not rescan', () => {
+  const L = makeLive(); const before = L.ctx.MAP; rename(L, 10, 'VERSE 1'); assert.strictEqual(L.ctx.MAP, before);
 });
