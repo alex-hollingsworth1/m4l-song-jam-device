@@ -76,20 +76,21 @@ Name any scene `SONG: <title>`, and the device and large window show the title. 
 - **Resizing:** drag the window's edge and the contents scale to fit, including text size. Live fixes the device strip's height, so only the large window resizes.
 
 ## Mixer
-**MIXER** on the device opens a window with one strip per top-level group track, up to 12. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the groups once when the device loads, so the mute buttons work without opening the window.
+**MIXER** on the device opens a window with one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). PLAY and STOP act on the audio tracks with the same name, ignoring case, and M mutes the return. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window.
 
 | Button | What it does |
 |---|---|
-| **PLAY** (triangle) | Launches the group's clips from the current section's scene, at the next bar line. Empty slots are skipped. Green while the group is playing |
-| **STOP** (square) | Stops the clips on every track in the group |
-| **M** | Mutes the group track. Yellow while playing, grey while muted |
+| **PLAY** (triangle) | Launches the matching audio track's clip from the current section's scene, at the next bar line. Empty slots are skipped. Green while it's playing |
+| **STOP** (square) | Stops the matching audio track's clips |
+| **M** | Mutes the return track. Yellow while playing, grey while muted |
+| **UNMUTE ALL** | Unmutes every return track in the mixer. Also in the device view, under the switches, where it can be MIDI-mapped |
 
-- **MIDI mapping mutes:** the device view has an on/off switch per group, named after it, beside the main controls. Map these with Cmd+M, because Live can't map controls in a separate window. Yellow means the group is playing and grey means muted, like Live's track activators. One press of a note or button flips it, and the switches stay in sync with the window's M buttons and work with the window closed. Each mapping follows a strip position, not a group, so if you add, remove or reorder groups, check your mappings.
-- **Window:** it sizes itself to the number of groups, and scales when you resize it. A size you've chosen stays until the number of groups changes. Reopening it refreshes track names.
-- **Mid-section changes:** use M. PLAY starts clips from their beginning, so a group started mid-section can be out of phase until the next scene launch.
-- **STOP is temporary:** the next scene launch brings the group's clips back. The docs don't say whether STOP waits for Global Quantization, so it may cut immediately.
-- **M persists:** it stays on through scene changes and is saved with the set, so a forgotten mute silently kills that group.
-- **Stopping every group:** the router sees nothing playing at the next boundary and returns to waiting, so you'd need to launch a scene.
+- **MIDI mapping mutes:** the device view has an on/off switch per return track, named after it, beside the main controls. Map these with Cmd+M, because Live can't map controls in a separate window. Yellow means the return is playing and grey means muted, like Live's track activators. One press of a note or button flips it, and the switches stay in sync with the window's M buttons and work with the window closed. Each mapping follows a position, not a return track, so if you add, remove or reorder returns, check your mappings.
+- **Window:** it sizes itself to the number of returns, and scales when you resize it. A size you've chosen stays until that number changes. Reopening it refreshes track names.
+- **Mid-section changes:** use the return mutes. PLAY starts clips from their beginning, so a track started mid-section can be out of phase until the next scene launch.
+- **STOP is temporary:** the next scene launch brings the track's clips back. The docs don't say whether STOP waits for Global Quantization, so it may cut immediately.
+- **Mutes persist:** they stay on through scene changes and are saved with the set, so a forgotten mute silently kills that return.
+- **Stopping every track:** the router sees nothing playing at the next boundary and returns to waiting, so you'd need to launch a scene.
 
 ## Behaviour decisions
 - **Toggle press:** requests the other mode. A second press before the boundary cancels it, as does CANCEL.
@@ -116,7 +117,7 @@ Use a copy of the set, with a click on or audible clips, and the Max Console ope
 9. **Set changes.** Insert a scene (status must show `SCENES CHANGED`), undo, then RESCAN. Also load a different set and reopen this one.
 10. **Mapping.** Test your actual pedal: one action per press, including holding it down.
 11. **Lamps and window.** Confirm the lamp colours match the clips, that blinking works, and that the window stays on top and clicks work. Resize it small, large, tall and wide, including during playback, and confirm buttons still click and a transition still lands on time. Close and reopen it mid-song and confirm it shows current values and the transition still lands on time.
-12. **Mixer.** Open it and confirm one strip per group, centred names, the icons and no blank space on the right. During playback, try M, then STOP (note whether it waits for the bar line), then PLAY (listen for whether it's in time). Confirm a scene launch brings a stopped group back, and that a transition still lands on time with the window open.
+12. **Mixer.** Open it and confirm one strip per return, each paired with its audio track, centred names, the icons and no blank space on the right. During playback, try a return mute, then STOP (note whether it waits for the bar line), then PLAY (listen for whether it's in time). Confirm a scene launch brings a stopped track back, and that a transition still lands on time with the window open.
 13. **Full run.** Play the whole song at gig tempo with your audio interface and any other devices running, using JAM on at least three sections. Then save the set, reopen it, and run it again.
 
 ## Limitations

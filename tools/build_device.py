@@ -310,7 +310,10 @@ def mixer_view():
             500,
         )
         names += [f"name_{i}", f"play_{i}", f"stop_{i}", f"mute_{i}"]
-    text("status", "", [10, 246, 420, 26], 280, 13.0, GREY)
+    big_button("unmute_all", "UNMUTE ALL", [10, 246, 120, 26], 1800, 12.0, "unmuteall", 500)
+    wire("m_unmute_all", "mix_js")
+    names.append("unmute_all")
+    text("status", "", [140, 246, 420, 26], 280, 13.0, GREY)
     scaling(width, height, names, 400)
     wire("mix_js", "win_js")
 
@@ -551,9 +554,9 @@ wire("mix_pcontrol", "mixer")
 wire("defer_mix", "mixer", 0, 1)
 wire("js", "mixer", 7, 2)
 
-# MIDI-mappable on/off switches, one per mixer strip: on (yellow) = group playing, off (grey)
+# MIDI-mappable on/off switches, one per return track: on (yellow) = return playing, off (grey)
 # = muted. Live can only map parameters in the device view, and maps notes and buttons onto
-# on/off switches natively, so one press is one change. mixer.js names them after the groups,
+# on/off switches natively, so one press is one change. mixer.js names them after the returns,
 # hides spares and mirrors Live's mute state. Commands reach it via deferlow, so a
 # MIDI-mapped press is never treated as a notification.
 YELLOW, OFF_GREY, LIGHT_GREY = (
@@ -581,9 +584,9 @@ for i in range(12):
     button(
         f"b_dmute_{i}",
         "--",
-        f"Group {i + 1} Active",
-        f"Group {i + 1}",
-        [WIDTH + 4 + col * 66, 4 + row * 27, 62, 24],
+        f"Return {i + 1} Active",
+        f"Return {i + 1}",
+        [WIDTH + 4 + col * 66, 4 + row * 23, 62, 20],
         900 + i * 70,
         9.0,
         varname=f"dmute_{i}",
@@ -593,6 +596,19 @@ for i in range(12):
     msg(f"m_dmute_{i}", f"active {i} $1", 900 + i * 70, 340)
     wire(f"b_dmute_{i}", f"m_dmute_{i}")
     wire(f"m_dmute_{i}", "mix_cmd_defer")
+# Unmutes every return, below the switches. MIDI-mappable like them.
+button("b_unmute_all", "UNMUTE ALL", "Unmute All Returns", "Unmute All", [WIDTH + 4, 142, 128, 20], 1740, 9.0)
+msg("m_dunmute_all", "unmuteall", 1740, 340)
+wire("b_unmute_all", "m_dunmute_all")
+wire("m_dunmute_all", "mix_cmd_defer")
+
+# Debugging: prints every device button's raw output to the Max Console, as "BUTTON b_song: 1",
+# to check that one press (mouse, key or MIDI) sends exactly one message. Set to False to remove.
+DEBUG_BUTTONS = True
+if DEBUG_BUTTONS:
+    for n, b in enumerate([b["box"]["id"] for b in boxes if b["box"]["id"].startswith("b_")]):
+        obj("print_" + b, f"print BUTTON_{b}", 1, 0, 20 + n * 60, 1000)
+        wire(b, "print_" + b)
 
 patcher = {
     "fileversion": 1,
