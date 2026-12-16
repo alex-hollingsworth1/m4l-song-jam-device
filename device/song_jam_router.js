@@ -33,7 +33,7 @@ setoutletassist(7, "current scene number, for the mixer");
 // Blank names, dividers with no letters or digits ("*", "---") and the title scene are ignored too.
 // Names may repeat: every SONG scene is its own section in scene order, and each JAM belongs to
 // the nearest SONG scene with its name (the one below on a tie). A JAM with no SONG scene of
-// that name disarms the router.
+// that name is treated as its own section (so names like "PEARL JAM" do not disarm the set).
 // A trailing [N] sets a scene's length in bars, e.g. "OUTRO 2 [8]"; without it the scene uses
 // its longest clip.
 var JAM_WORD = "JAM";
@@ -46,7 +46,9 @@ var TITLE_TAG = "SONG:";
 var LEAD_SECONDS = 0.5;    // fire at least this long before the boundary (and >= 1 beat)
 var MARGIN_SECONDS = 0.15; // a request closer to the boundary than this waits a cycle
 var QUANT_1_BAR = 4;       // Song.clip_trigger_quantization value for 1 Bar
-var DEBOUNCE_MS = 80;
+// Long enough that a pedal release or a second MIDI edge from a held note does not
+// cancel TOGGLE / RESTART. A deliberate second press after this window still cancels.
+var DEBOUNCE_MS = 300;
 // Lamp colours. Default "" = the most common scene colour across the song / JAM scenes.
 // To override, use a hex string such as "FF39D4".
 var SONG_COLOR = "";
@@ -78,7 +80,8 @@ function freshState() {
 		dueB: null,          // boundary we already intend to act on
 		titles: [], titleSec: -1, names: "", namesDirty: false, renamed: false,
 		nextReq: false, restart: false, lastRestartPress: 0, scenesDirty: false, probeAt: 0, lastTime: null,
-		lastPress: 0, scanOk: false, ids: "", warnings: 0, status: "", sceneCount: 0
+		lastPress: 0, scanOk: false, ids: "", warnings: 0, status: "", sceneCount: 0,
+		scanRetry: 0, scanRetryCount: 0
 	};
 }
 
@@ -167,9 +170,10 @@ function cleanName(x) {
 	return String(x).replace(/^[\s"]+|[\s"]+$/g, "");
 }
 // Upper case, with every run of spaces and punctuation folded into one space, and a space
-// between letters and digits, so "TRANSITION1" and "TRANSITION-1" are the same name.
+// between ASCII letters and digits, so "TRANSITION1" and "TRANSITION-1" are the same name.
+// Non-ASCII letters are kept (CAFÉ stays CAFÉ); only punctuation and whitespace are stripped.
 function normName(x) {
-	return cleanName(x).toUpperCase().replace(/[^A-Z0-9]+/g, " ")
+	return cleanName(x).toUpperCase().replace(/[\s!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~]+/g, " ")
 		.replace(/([A-Z])(?=[0-9])|([0-9])(?=[A-Z])/g, "$1$2 ").replace(/^ | $/g, "");
 }
 // The title from a scene name, or null if the name doesn't carry the tag.
@@ -193,13 +197,23 @@ function jamParts(key) {
 	}
 	return null;
 }
+// Nearest title index at or above this scene number, or -1.
+function titleIndexFor(titles, sceneNum) {
+	var t = -1;
+	for (var i = 0; i < titles.length; i++) {
+		if (titles[i].scene <= sceneNum) t = i; else break;
+	}
+	return t;
+}
 // Reads every scene name once and groups them into sections.
 function buildSections() {
 	var songs = [], byKey = {}, jams = [], all = [];
-	var index = { titles: [], problem: "", names: "" };
+	var index = { titles: [], problem: "", names: "", blankOnly: false };
+	var named = 0;
 	for (var i = 0; i < S.sceneCount; i++) {
 		var raw = at("live_set scenes " + i).getstring("name");
 		all.push(raw);
+		if (cleanName(raw)) named++;
 		var t = titleFrom(raw);
 		if (t !== null) { index.titles.push({ scene: i + 1, title: t }); continue; }
 		if (cleanName(raw).substring(0, IGNORE_PREFIX.length) === IGNORE_PREFIX) continue;
@@ -208,7 +222,7 @@ function buildSections() {
 		var n = i + 1;
 		var j = jamParts(p.key);
 		if (j) {
-			jams.push({ n: n, base: j.base, plain: j.plain, bars: p.bars, raw: cleanName(raw) });
+			jams.push({ n: n, key: p.key, label: p.label, base: j.base, plain: j.plain, bars: p.bars, raw: cleanName(raw) });
 		} else {
 			var s = { name: p.label, key: p.key, song: n, songBars: p.bars, jam: 0, jamAlts: [], jamBars: {}, jamList: [],
 				title: index.titles.length - 1 };
@@ -217,14 +231,17 @@ function buildSections() {
 		}
 	}
 	index.names = all.join("\n");
+	index.blankOnly = S.sceneCount > 0 && named === 0;
+	var orphans = [];
 	for (var k = 0; k < jams.length; k++) {
 		var jm = jams[k], cands = byKey[jm.base], sec = null;
 		if (!cands) {
 			var known = [];
 			for (var kk in byKey) known.push(kk);
-			warn("JAM scene " + jm.n + " '" + jm.raw + "' needs a SONG scene named '" + jm.base +
-				"'. SONG names found: " + (known.length ? known.join(", ") : "none"));
-			index.problem = index.problem || ("SCENE NOT FOUND: " + jm.base);
+			warn("JAM scene " + jm.n + " '" + jm.raw + "' looks like a JAM for '" + jm.base +
+				"' but no such SONG scene exists; treating it as its own section. SONG names found: " +
+				(known.length ? known.join(", ") : "none"));
+			orphans.push(jm);
 			continue;
 		}
 		for (var c = 0; c < cands.length; c++) {
@@ -234,11 +251,27 @@ function buildSections() {
 		}
 		sec.jamList.push(jm);
 	}
+	for (var o = 0; o < orphans.length; o++) {
+		var orphan = orphans[o];
+		var os = { name: orphan.label, key: orphan.key, song: orphan.n, songBars: orphan.bars, jam: 0, jamAlts: [],
+			jamBars: {}, jamList: [], title: titleIndexFor(index.titles, orphan.n) };
+		(byKey[orphan.key] = byKey[orphan.key] || []).push(os);
+		songs.push(os);
+	}
+	if (orphans.length) songs.sort(function (a, b) { return a.song - b.song; });
 	for (var q = 0; q < songs.length; q++) {
 		var list = songs[q].jamList;
 		if (!list.length) continue;
-		var def = list[0];
-		for (var e = 0; e < list.length; e++) if (list[e].plain) { def = list[e]; break; }
+		var plains = [];
+		for (var e = 0; e < list.length; e++) if (list[e].plain) plains.push(list[e]);
+		if (plains.length > 1) {
+			var plainNums = [];
+			for (var pn = 0; pn < plains.length; pn++) plainNums.push(plains[pn].n);
+			warn(songs[q].name + ": " + plains.length + " plain JAM scenes (" +
+				plainNums.join(", ") +
+				"); using scene " + plains[0].n + " as default, others as alternatives");
+		}
+		var def = plains.length ? plains[0] : list[0];
 		songs[q].jam = def.n;
 		for (var f = 0; f < list.length; f++) {
 			songs[q].jamBars[list[f].n] = list[f].bars;
@@ -267,6 +300,18 @@ function scan() {
 	S.bar = bar;
 	if (bar !== 4) post("ROUTER note: meter is " + bar + " quarter notes per bar\n");
 	var names = buildSections();
+	// Scenes exist but every name is still blank: Live's set data isn't ready. Defer and
+	// retry up to 5 times (~500ms). After that, proceed so NO SECTIONS FOUND is shown.
+	if (names.blankOnly && S.scanRetryCount < 5) {
+		if (S.scanRetryCount === 0) post("ROUTER: Live set scenes not ready yet, retrying in 100ms\n");
+		S.scanRetry = Date.now() + 100;
+		S.scanRetryCount++;
+		S.titles = names.titles;
+		S.names = names.names;
+		S.armed = false;
+		S.scanOk = false;
+		return;
+	}
 	S.titles = names.titles;
 	S.names = names.names;
 	for (var i = 0; i < SECTIONS.length; i++) {
@@ -285,6 +330,8 @@ function scan() {
 	S.scanOk = ok;
 	setStatus(ok ? okStatus() : names.problem);
 	post("ROUTER scan done: " + SECTIONS.length + " section(s), " + S.warnings + " warning(s), armed=" + ok + "\n");
+	S.scanRetry = 0;
+	S.scanRetryCount = 0;
 }
 
 // ---- observers (record only, never change the Live Set) ----
@@ -377,6 +424,15 @@ function fire(n, now) {
 // ---- transport / set safety, then the scheduler; runs every 50 ms ----
 function tick() {
 	if (!S.ready) return;
+
+	// Retry scan if it was deferred because Live set names were not ready yet.
+	if (S.scanRetry && Date.now() >= S.scanRetry) {
+		S.scanRetry = 0;
+		scan();
+		if (S.armed) ensureQuantization();
+		bindObservers();
+	}
+
 	var song = songApi;
 	var playing = first(song.get("is_playing"));
 	var now = first(song.get("current_song_time"));
@@ -404,7 +460,15 @@ function tick() {
 			if (playing && S.armed) setStatus("Scene renamed: updates at Stop");
 		}
 	}
-	if (S.renamed && !playing) { rescan(); render(now); return; }
+	// Clear wasPlaying before rescan so the next stopped tick does not overwrite the
+	// scan's status (and its warning count) with "Stopped: launch a scene".
+	if (S.renamed && !playing) {
+		S.wasPlaying = false;
+		S.lastTime = null;
+		rescan();
+		render(now);
+		return;
+	}
 
 	if (!playing) {
 		if (S.wasPlaying) resetToWaiting(S.armed ? "Stopped: launch a scene" : S.status);
@@ -685,6 +749,7 @@ function prev() {
 	S.lastRestartPress = t;
 	if (S.commit) { setStatus("Too late: launch already locked"); return; }
 	if (!S.cur) { setStatus("Waiting: launch a scene first"); return; }
+	if (S.len <= 0) { setStatus("No length: cannot restart"); return; }
 	S.restart = !S.restart;
 	if (S.restart) S.flip = false; // the most recent request wins
 }
