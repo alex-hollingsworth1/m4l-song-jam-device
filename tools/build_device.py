@@ -55,23 +55,22 @@ def button(
     mode=0,
     **extra,
 ):
-    add(
-        box_id,
-        maxclass="live.text",
-        text=label,
-        texton=label,
-        mode=mode,
-        numinlets=1,
-        numoutlets=2,
-        outlettype=["", ""],
-        parameter_enable=1,
-        fontname=FONT,
-        fontsize=fontsize,
-        varname=varname or short.lower(),
-        patching_rect=[patch_x, 300, 60, 20],
-        presentation=1,
-        presentation_rect=rect,
-        saved_attribute_attributes={
+    attrs = {
+        "maxclass": "live.text",
+        "text": label,
+        "texton": label,
+        "mode": mode,
+        "numinlets": 1,
+        "numoutlets": 2,
+        "outlettype": ["", ""],
+        "parameter_enable": 1,
+        "fontname": FONT,
+        "fontsize": fontsize,
+        "varname": varname or short.lower(),
+        "patching_rect": [patch_x, 300, 60, 20],
+        "presentation": 1,
+        "presentation_rect": rect,
+        "saved_attribute_attributes": {
             "valueof": {
                 "parameter_enum": ["val1", "val2"],
                 "parameter_longname": longname,
@@ -80,8 +79,13 @@ def button(
                 "parameter_type": 2,
             }
         },
-        **extra,
-    )
+    }
+    # Button mode: bang only on 0→1 (press), not on release, so a held pedal can't
+    # cancel TOGGLE / RESTART. Callers may override via **extra.
+    if mode == 0 and "transition" not in extra:
+        attrs["transition"] = 0
+    attrs.update(extra)
+    add(box_id, **attrs)
 
 
 def label(box_id, text, rect, y, size=10.0):
@@ -122,24 +126,25 @@ def text(box_id, value, rect, y, size, color, **extra):
 
 
 def big_button(box_id, value, rect, x, size, m, patch_y=300, **extra):
-    add(
-        box_id,
-        maxclass="live.text",
-        text=value,
-        texton=value,
-        mode=0,
-        numinlets=1,
-        numoutlets=2,
-        outlettype=["", ""],
-        parameter_enable=0,
-        fontname=FONT,
-        fontsize=size,
-        varname=box_id,
-        patching_rect=[x, patch_y, 80, 20],
-        presentation=1,
-        presentation_rect=rect,
-        **extra,
-    )
+    attrs = {
+        "maxclass": "live.text",
+        "text": value,
+        "texton": value,
+        "mode": 0,
+        "transition": 0,
+        "numinlets": 1,
+        "numoutlets": 2,
+        "outlettype": ["", ""],
+        "parameter_enable": 0,
+        "fontname": FONT,
+        "fontsize": size,
+        "varname": box_id,
+        "patching_rect": [x, patch_y, 80, 20],
+        "presentation": 1,
+        "presentation_rect": rect,
+    }
+    attrs.update(extra)
+    add(box_id, **attrs)
     msg("m_" + box_id, m, x, patch_y + 40)
     wire(box_id, "m_" + box_id)
     wire("m_" + box_id, "out")
@@ -253,6 +258,18 @@ def mixer_view():
 
     obj("mix_js", "js mixer.js", 1, 1, 210, 190)
     msg("m_opened", "opened", 210, 60)
+    # Deferred tick for parameter updates, starts once from device load via in_cmd.
+    # Parent's live.thisdevice sends init to in_cmd, which starts the tick metro.
+    msg("m_tick_on", "1", 380, 60)
+    obj("tick_metro", "metro 50", 2, 1, 380, 85, ["bang"])
+    obj("tick_defer", "deferlow", 1, 1, 380, 115)
+    msg("m_tick", "tick", 380, 145)
+    wire("in_cmd", "m_tick_on")
+    wire("m_tick_on", "tick_metro")
+    wire("tick_metro", "tick_defer")
+    wire("tick_defer", "m_tick")
+    wire("m_tick", "mix_js")
+    # Poll for playing state, runs only when window is visible
     msg("m_mix_on", "1", 300, 60)
     obj("mix_metro", "metro 200", 2, 1, 300, 95, ["bang"])
     obj("mix_defer", "deferlow", 1, 1, 300, 125)
