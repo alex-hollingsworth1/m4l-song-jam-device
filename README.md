@@ -4,8 +4,8 @@ Quantised SONG/JAM scene router. It works in any set whose scenes follow the nam
 
 ## Files
 - `device/SongJamRouter.amxd`: the device (MIDI effect)
-- `device/big_window.js`: scales the large window and mixer contents. It has no Live API access
-- `device/mixer.js`: the mixer window's logic
+- `device/big_window.js`: scales the main window's contents. It has no Live API access
+- `device/mixer.js`: the mixer's logic (lower half of the main window, and the device's return switches)
 - `device/icon_play.svg`, `device/icon_stop.svg`, `device/icon_restart.svg`: button icons
 - `device/song_jam_router.js`: the router's logic. The naming rules are described at the top
 - `tools/build_device.py`: regenerates the `.amxd`. Only needed to change the patch layout
@@ -72,11 +72,11 @@ Name any scene `SONG: <title>`, and the device and large window show the title. 
 ## Lamps and window
 - The current mode's lamp is lit solid. A requested mode blinks until it launches, then goes solid and the old one goes dark.
 - Lamp colours are the most common scene colour across the song and JAM scenes, read at scan and printed to the Max Console as `ROUTER lamp colours`. To set them by hand, use `SONG_COLOR` / `JAM_COLOR` in the JS.
-- **OPEN WINDOW** opens a large always-on-top window with the same information, plus SONG, JAM, CANCEL, RESTART and NEXT. MIDI mapping is done on the device's buttons, and these also drive the window.
+- **OPEN WINDOW** opens one large always-on-top window: the router on top (title, SONG, JAM, Section, Next, Bars left, CANCEL, RESTART, NEXT) and the mixer below it. MIDI mapping is done on the device's buttons, and these also drive the window.
 - **Resizing:** drag the window's edge and the contents scale to fit, including text size. Live fixes the device strip's height, so only the large window resizes.
 
 ## Mixer
-**MIXER** on the device opens a window with one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). PLAY and STOP act on the audio tracks with the same name, ignoring case, and M mutes the return. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window.
+The lower half of the main window has one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). PLAY and STOP act on the audio tracks with the same name, ignoring case, and M mutes the return. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window.
 
 | Button | What it does |
 |---|---|
@@ -86,7 +86,8 @@ Name any scene `SONG: <title>`, and the device and large window show the title. 
 | **UNMUTE ALL** | Unmutes every return track in the mixer. Also in the device view, under the switches, where it can be MIDI-mapped |
 
 - **MIDI mapping mutes:** the device view has an on/off switch per return track, named after it, beside the main controls. Map these with Cmd+M, because Live can't map controls in a separate window. Yellow means the return is playing and grey means muted, like Live's track activators. One press of a note or button flips it, and the switches stay in sync with the window's M buttons and work with the window closed. Each mapping follows a position, not a return track, so if you add, remove or reorder returns, check your mappings.
-- **Window:** it sizes itself to the number of returns, and scales when you resize it. A size you've chosen stays until that number changes. Reopening it refreshes track names.
+- **Layout:** the strips share the mixer's width, up to a maximum strip width, centred. The window's size never changes by itself; it scales when you resize it. Reopening it refreshes track names.
+- **Unmatched returns:** the mixer's status line lists returns with no audio track of the same name. Their PLAY and STOP do nothing.
 - **Mid-section changes:** use the return mutes. PLAY starts clips from their beginning, so a track started mid-section can be out of phase until the next scene launch.
 - **STOP is temporary:** the next scene launch brings the track's clips back. The docs don't say whether STOP waits for Global Quantization, so it may cut immediately.
 - **Mutes persist:** they stay on through scene changes and are saved with the set, so a forgotten mute silently kills that return.
@@ -117,7 +118,7 @@ Use a copy of the set, with a click on or audible clips, and the Max Console ope
 9. **Set changes.** Insert a scene (status must show `SCENES CHANGED`), undo, then RESCAN. Also load a different set and reopen this one.
 10. **Mapping.** Test your actual pedal: one action per press, including holding it down.
 11. **Lamps and window.** Confirm the lamp colours match the clips, that blinking works, and that the window stays on top and clicks work. Resize it small, large, tall and wide, including during playback, and confirm buttons still click and a transition still lands on time. Close and reopen it mid-song and confirm it shows current values and the transition still lands on time.
-12. **Mixer.** Open it and confirm one strip per return, each paired with its audio track, centred names, the icons and no blank space on the right. During playback, try a return mute, then STOP (note whether it waits for the bar line), then PLAY (listen for whether it's in time). Confirm a scene launch brings a stopped track back, and that a transition still lands on time with the window open.
+12. **Mixer.** Open the window and confirm one strip per return, each paired with its audio track, centred names and the icons. Try 1, 3 and 12 returns: strips stay centred and nothing overlaps the router. Confirm the two rounded panels sit behind the controls and don't block clicks. During playback, try a return mute, then STOP (note whether it waits for the bar line), then PLAY (listen for whether it's in time). Confirm a scene launch brings a stopped track back, and that a transition still lands on time with the window open.
 13. **Full run.** Play the whole song at gig tempo with your audio interface and any other devices running, using JAM on at least three sections. Then save the set, reopen it, and run it again.
 
 ## Limitations

@@ -442,143 +442,147 @@ test('Title: never part of the song, so RESTART on Intro repeats Intro, not the 
 });
 
 // ---- mixer.js ----
-function makeMixer(tracks, opts = {}) {
+// returns: [{ name, mute }]; tracks: [{ name, group, midi, clips: [slot], playing }]
+function makeMixer(returns, tracks, opts = {}) {
   const log = [], objs = {}, posts = [];
-  const obj = n => objs[n] || (objs[n] = { hidden: 0, msgs: {}, message(m, ...a) { this.msgs[m] = a; } });
+  const mk = () => ({ hidden: 0, msgs: {}, message(m, ...a) { this.msgs[m] = a; } });
+  const obj = n => objs[n] || (objs[n] = mk());
   const devObjs = {};
-  const devObj = n => devObjs[n] || (devObjs[n] = { hidden: 0, msgs: {}, message(m, ...a) { this.msgs[m] = a; } });
+  const devObj = n => devObjs[n] || (devObjs[n] = mk());
   const watchers = [];
-  const ok = /^live_set tracks (\d+)$/, slot = /^live_set tracks (\d+) clip_slots (\d+)$/;
+  const tr = /^live_set tracks (\d+)$/, rt = /^live_set return_tracks (\d+)$/, slot = /^live_set tracks (\d+) clip_slots (\d+)$/;
+  const ids = (list, base) => list.flatMap((t, i) => ['id', t.id || base + i]);
   class LiveAPI {
     constructor(cb, p) { this.cb = cb; this.goto(p); }
-    goto(p) { this.path = p; const m = ok.exec(p); this.id = m ? 100 + +m[1] : 1; }
+    goto(p) { this.path = p; }
     set property(v) { this._p = v; if (v) watchers.push(this); else watchers.splice(watchers.indexOf(this), 1); }
     get property() { return this._p; }
-    getcount() { return tracks.length; }
-    getstring() { return tracks[+ok.exec(this.path)[1]].name; }
+    getcount(n) { return n === 'tracks' ? tracks.length : returns.length; }
+    getstring() { let m; if ((m = rt.exec(this.path))) return returns[+m[1]].name; return tracks[+tr.exec(this.path)[1]].name; }
     get(n) {
       let m;
-      if (this.path === 'live_set') return tracks.flatMap((t, i) => ['id', t.id || 100 + i]);
+      if (this.path === 'live_set') return n === 'tracks' ? ids(tracks, 100) : ids(returns, 500);
       if ((m = slot.exec(this.path))) return [(tracks[+m[1]].clips || []).includes(+m[2]) ? 1 : 0];
-      const t = tracks[+ok.exec(this.path)[1]];
-      if (n === 'group_track') return ['id', t.parent === undefined ? 0 : 100 + t.parent];
+      if ((m = rt.exec(this.path))) { if (n === 'mute') return [returns[+m[1]].mute ? 1 : 0]; throw new Error('get ' + n); }
+      const t = tracks[+tr.exec(this.path)[1]];
       if (n === 'is_foldable') return [t.group ? 1 : 0];
-      if (n === 'mute') return [t.mute ? 1 : 0];
       if (n === 'playing_slot_index') return [t.playing ? 0 : -1];
       throw new Error('get ' + n);
     }
-    set(n, v) { const i = +ok.exec(this.path)[1]; tracks[i].mute = v; log.push(['mute', i, v]);
+    set(n, v) { const i = +rt.exec(this.path)[1]; returns[i].mute = v; log.push(['mute', i, v]);
       watchers.filter(w => w._p === 'mute' && w.path === this.path).forEach(w => w.cb(['mute', v])); }
     call(f) { log.push([f, this.path]); }
   }
   const sent = [];
-  const ctx = vm.createContext({ LiveAPI, Math, String, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: devObj }, wind: { visible: opts.visible !== false, size: [1120, 280] } } });
+  const ctx = vm.createContext({ LiveAPI, Math, String, RegExp, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: devObj }, wind: { visible: opts.visible !== false, size: [1000, 736] } } });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../device/mixer.js'), 'utf8'), ctx);
-  return { ctx, log, obj, devObj, posts, tracks, watchers, sent };
+  return { ctx, log, obj, devObj, posts, returns, tracks, watchers, sent };
 }
-const SET = () => [{ name: 'DRUMS', group: 1 }, { name: 'KICK', parent: 0, clips: [3, 7] }, { name: 'SNARE', parent: 0, clips: [7] },
-  { name: 'BASS', group: 1, mute: 1 }, { name: 'SUB', parent: 3, clips: [3] }, { name: 'LOOSE', clips: [3] }, { name: 'SONG-JAM' }];
+const RETS = () => [{ name: 'A-KICK' }, { name: 'B - Bass', mute: 1 }, { name: 'C-VOX' }];
+const TRKS = () => [{ name: 'DRUMS', group: 1 }, { name: 'kick', clips: [3, 7] }, { name: 'KICK', clips: [7] }, { name: 'KICK SYNTH', midi: 1, clips: [3] },
+  { name: 'BASS', clips: [3] }, { name: 'VOX', group: 1 }, { name: 'SONG-JAM', midi: 1 }];
+const MIX = (o) => makeMixer(RETS(), TRKS(), o);
 const YELLOW = '1,0.85,0,1', OFFC = '0.17,0.17,0.17,1';
-test('Mixer: makes strips from group tracks only, and hides spares', () => {
-  const M = makeMixer(SET()); M.ctx.opened();
-  assert.deepStrictEqual(M.obj('name_0').msgs.set, ['DRUMS']); assert.deepStrictEqual(M.obj('name_1').msgs.set, ['BASS']);
-  assert.strictEqual(M.obj('play_1').hidden, 0); assert.strictEqual(M.obj('play_2').hidden, 1);
+test('Mixer: one strip per return, named without its own send letter, spares hidden', () => {
+  const M = MIX(); M.ctx.opened();
+  assert.deepStrictEqual(['name_0', 'name_1', 'name_2'].map(n => M.obj(n).msgs.set[0]), ['KICK', 'Bass', 'VOX']);
+  assert.strictEqual(M.obj('play_2').hidden, 0); assert.strictEqual(M.obj('play_3').hidden, 1);
+  const X = makeMixer([{ name: 'X-RAY' }], []); X.ctx.opened(); assert.deepStrictEqual(X.obj('name_0').msgs.set, ['X-RAY']);
+});
+test('Mixer: says which returns have no audio track of the same name', () => {
+  const M = MIX(); M.ctx.opened(); assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX');
 });
 test('Mixer: does nothing to Live before the device has loaded', () => {
-  const M = makeMixer(SET()); M.ctx.scene(4); M.ctx.play(0); M.ctx.stop(0); M.ctx.mute(0); M.ctx.poll();
+  const M = MIX(); M.ctx.scene(4); M.ctx.play(0); M.ctx.stop(0); M.ctx.mute(0); M.ctx.unmuteall(); M.ctx.poll();
   assert.deepStrictEqual(M.log, []); assert.strictEqual(M.watchers.length, 0);
 });
-test('Mixer: PLAY fires only clips of this group in the current scene, skipping empty slots', () => {
-  const M = makeMixer(SET()); M.ctx.opened(); M.ctx.scene(4); M.ctx.play(0);
+test('Mixer: PLAY fires matching audio tracks (any case) in the current scene, skipping empty slots and groups', () => {
+  const M = MIX(); M.ctx.opened(); M.ctx.scene(4); M.ctx.play(0);
   assert.deepStrictEqual(M.log, [['fire', 'live_set tracks 1 clip_slots 3']]);
 });
 test('Mixer: PLAY with no current section launches nothing, and says so', () => {
-  const M = makeMixer(SET()); M.ctx.opened(); M.ctx.scene(0); M.ctx.play(0);
+  const M = MIX(); M.ctx.opened(); M.ctx.scene(0); M.ctx.play(0);
   assert.deepStrictEqual(M.log, []); assert.ok(M.obj('status').msgs.set[0].startsWith('PLAY:'));
 });
-test('Mixer: STOP stops each track in the group and no others', () => {
-  const M = makeMixer(SET()); M.ctx.opened(); M.ctx.stop(0);
+test('Mixer: STOP stops each matching track and no others', () => {
+  const M = MIX(); M.ctx.opened(); M.ctx.stop(0);
   assert.deepStrictEqual(M.log, [['stop_all_clips', 'live_set tracks 1'], ['stop_all_clips', 'live_set tracks 2']]);
 });
-test('Mixer: M toggles the group track, and the lamp follows Live: yellow playing, grey muted', () => {
-  const M = makeMixer(SET()); M.ctx.opened();
+test('Mixer: M toggles the return, and the lamp follows Live: yellow playing, grey muted', () => {
+  const M = MIX(); M.ctx.opened();
   assert.strictEqual(M.obj('mute_1').msgs.activebgcolor.join(), OFFC); assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
   M.ctx.mute(0); assert.deepStrictEqual(M.log, [['mute', 0, 1]]); assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), OFFC);
   M.ctx.mute(0); assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
 });
+test('Mixer: UNMUTE ALL unmutes only muted returns', () => {
+  const M = MIX(); M.ctx.opened(); M.ctx.unmuteall(); assert.deepStrictEqual(M.log, [['mute', 1, 0]]);
+  assert.strictEqual(M.obj('mute_1').msgs.activebgcolor.join(), YELLOW);
+});
 test('Mixer: PLAY lamp follows playing tracks, and polling stops when the window is closed', () => {
-  const M = makeMixer(SET()); M.ctx.opened(); M.tracks[2].playing = 1;
-  M.ctx.poll(); M.ctx.poll(); assert.strictEqual(M.obj('play_0').msgs.activetextcolor.join(), '0.36,0.82,0.62,1');
-  const C = makeMixer(SET()); C.ctx.opened(); C.tracks[2].playing = 1; C.ctx.patcher.wind.visible = false; C.ctx.poll(); C.ctx.poll();
+  const M = MIX(); M.ctx.opened(); M.tracks[2].playing = 1;
+  for (let i = 0; i < 3; i++) M.ctx.poll(); assert.strictEqual(M.obj('play_0').msgs.activetextcolor.join(), '0.36,0.82,0.62,1');
+  const C = MIX(); C.ctx.opened(); C.tracks[2].playing = 1; C.ctx.patcher.wind.visible = false; for (let i = 0; i < 3; i++) C.ctx.poll();
   assert.strictEqual(C.obj('play_0').msgs.activetextcolor.join(), '0.6,0.6,0.6,1');
 });
-test('Mixer: nested groups belong to the outermost group', () => {
-  const M = makeMixer([{ name: 'ALL', group: 1 }, { name: 'SUB', group: 1, parent: 0 }, { name: 'A', parent: 1, clips: [0] }]);
-  M.ctx.opened(); assert.strictEqual(M.obj('play_1').hidden, 1); M.ctx.stop(0); assert.deepStrictEqual(M.log, [['stop_all_clips', 'live_set tracks 2']]);
-});
-test('Mixer: more than 12 groups shows the first 12 and logs it', () => {
-  const M = makeMixer(Array.from({ length: 14 }, (_, i) => ({ name: 'G' + i, group: 1 }))); M.ctx.opened();
-  assert.deepStrictEqual(M.obj('name_11').msgs.set, ['G11']); assert.ok(M.posts[0].includes('14 groups'));
+test('Mixer: more than 12 returns shows the first 12 and logs it', () => {
+  const M = makeMixer(Array.from({ length: 14 }, (_, i) => ({ name: 'R' + i })), []); M.ctx.opened();
+  assert.deepStrictEqual(M.obj('name_11').msgs.set, ['R11']); assert.ok(M.posts[0].includes('14 return tracks'));
 });
 test('Router: sends the current scene to the mixer, once per change', () => {
   const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); assert.strictEqual(L.out[7], 14);
   L.adv(32); assert.strictEqual(L.out[7], 17); L.stop(); assert.strictEqual(L.out[7], 0);
 });
-const GROUPS = n => Array.from({ length: n }, (_, i) => ({ name: 'G' + i, group: 1 }));
-test('Mixer window: fits the number of groups, with no blank space', () => {
-  const M = makeMixer(GROUPS(9)); M.ctx.opened();
-  assert.deepStrictEqual(Array.from(M.ctx.patcher.wind.size), [850, 280]); assert.deepStrictEqual(M.sent[0], [0, 'design', 850]);
+
+const RN = n => Array.from({ length: n }, (_, i) => ({ name: 'R' + i }));
+const placed = (M, part) => M.sent.filter(a => a[1] === 'place' && a[2].startsWith(part)).map(a => a.slice(3));
+test('Mixer layout: strips share the card width, centred, and the window is never resized', () => {
+  const M = makeMixer(RN(12), []); M.ctx.opened(); const p = placed(M, 'play_');
+  assert.strictEqual(p.length, 12); assert.strictEqual(p[0][0], 32); assert.ok(Math.abs(p[11][0] + p[11][2] - 968) <= 1);
+  assert.deepStrictEqual(Array.from(M.ctx.patcher.wind.size), [1000, 736]);
 });
-test('Mixer window: last strip ends one margin from the edge', () => {
-  const M = makeMixer(GROUPS(9)); M.ctx.opened();
-  assert.strictEqual(10 + 8 * 92.5 + 90 + 10, M.ctx.patcher.wind.size[0]);
+test('Mixer layout: few returns get capped-width strips in the middle', () => {
+  const M = makeMixer(RN(2), []); M.ctx.opened(); const p = placed(M, 'mute_');
+  assert.deepStrictEqual(p, [[346, 656, 150, 56], [504, 656, 150, 56]]);
 });
-test('Mixer window: reopening keeps a size the user chose', () => {
-  const M = makeMixer(GROUPS(9)); M.ctx.opened(); M.ctx.patcher.wind.size = [1700, 560]; M.ctx.opened();
-  assert.deepStrictEqual(Array.from(M.ctx.patcher.wind.size), [1700, 560]); assert.strictEqual(M.sent.length, 1);
+test('Mixer layout: only re-placed when the number of returns changes', () => {
+  const rets = RN(3); const M = makeMixer(rets, []); M.ctx.opened(); const n = M.sent.length; M.ctx.opened();
+  assert.strictEqual(M.sent.length, n); rets.push({ name: 'NEW' }); M.ctx.opened(); assert.ok(M.sent.length > n);
 });
-test('Mixer window: a change in groups keeps the zoom', () => {
-  const tracks = GROUPS(9); const M = makeMixer(tracks); M.ctx.opened(); M.ctx.patcher.wind.size = [1700, 560];
-  tracks.pop(); M.ctx.opened();
-  assert.deepStrictEqual(Array.from(M.ctx.patcher.wind.size), [1515, 560]);
+test('Window scaling: a placed object scales from its new design rect', () => {
+  const W = makeWindow([1440, 1010]); W.ctx.place('jam', 100, 10, 50, 20); W.ctx.poll();
+  assert.deepStrictEqual(W.objs.jam.rect, [200, 20, 100, 40]);
+  W.ctx.place('next', 0, 0, 10, 10); W.ctx.poll(); assert.deepStrictEqual(W.objs.next.rect, [0, 0, 20, 20]);
 });
-test('Mixer window: stays wide enough for its status text with few groups', () => {
-  const M = makeMixer(GROUPS(1)); M.ctx.opened(); assert.strictEqual(M.ctx.patcher.wind.size[0], 295);
-});
-test('Window scaling: a new design width fills the window without stretching', () => {
-  const W = makeWindow([850, 505]); W.ctx.design(850); W.ctx.poll();
-  assert.deepStrictEqual(W.objs.jam.rect, [365, 20, 335, 110]); assert.strictEqual(W.objs.jam.font, 44);
-});
-test('Device mutes: named after the groups, spares hidden, and they work without opening the window', () => {
-  const M = makeMixer(SET(), { visible: false }); M.ctx.init();
-  assert.deepStrictEqual(M.devObj('dmute_0').msgs.text, ['DRUMS']); assert.strictEqual(M.devObj('dmute_2').hidden, 1);
+test('Device switches: named after the returns, spares hidden, and they work without opening the window', () => {
+  const M = MIX({ visible: false }); M.ctx.init();
+  assert.deepStrictEqual(M.devObj('dmute_0').msgs.text, ['KICK']); assert.strictEqual(M.devObj('dmute_3').hidden, 1);
   assert.deepStrictEqual(M.devObj('dmute_1').msgs.set, [0]); assert.deepStrictEqual(M.devObj('dmute_0').msgs.set, [1]);
   M.ctx.active(0, 0); assert.deepStrictEqual(M.log, [['mute', 0, 1]]);
   assert.deepStrictEqual(M.devObj('dmute_0').msgs.set, [0]); assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), OFFC);
 });
-test('Device mutes: the window is not resized while closed, then fits when opened', () => {
-  const M = makeMixer(GROUPS(9), { visible: false }); M.ctx.init();
-  assert.deepStrictEqual(Array.from(M.ctx.patcher.wind.size), [1120, 280]);
-  M.ctx.patcher.wind.visible = true; M.ctx.opened(); assert.deepStrictEqual(Array.from(M.ctx.patcher.wind.size), [850, 280]);
+test('Device switches: after returns move, a press acts on the right return', () => {
+  const rets = RETS(); const M = makeMixer(rets, TRKS(), { visible: false }); M.ctx.init();
+  rets.unshift({ name: 'NEW', id: 999 });
+  M.watchers.filter(w => w._p === 'return_tracks').forEach(w => w.cb(['return_tracks']));
+  M.ctx.active(0, 0); assert.deepStrictEqual(M.log, [['mute', 0, 1]]); assert.strictEqual(rets[0].mute, 1);
 });
-test('Device mutes: after tracks move, a press acts on the right group track', () => {
-  const tracks = SET(); const M = makeMixer(tracks, { visible: false }); M.ctx.init();
-  tracks.unshift({ name: 'NEW', id: 999 }); tracks.forEach(t => { if (t.parent !== undefined) t.parent += 1; });
-  M.watchers.filter(w => w._p === 'tracks').forEach(w => w.cb(['tracks']));
-  M.ctx.active(0, 0); assert.deepStrictEqual(M.log, [['mute', 1, 1]]);
+test('Device switches: after tracks move, PLAY and STOP still find the matching tracks', () => {
+  const trks = TRKS(); const M = makeMixer(RETS(), trks, { visible: false }); M.ctx.init();
+  trks.unshift({ name: 'NEW', id: 999 }); M.watchers.filter(w => w._p === 'tracks').forEach(w => w.cb(['tracks']));
+  M.ctx.stop(0); assert.deepStrictEqual(M.log, [['stop_all_clips', 'live_set tracks 2'], ['stop_all_clips', 'live_set tracks 3']]);
 });
 test('Device switches: set the state rather than flip it, so repeats are harmless', () => {
-  const M = makeMixer(SET(), { visible: false }); M.ctx.init();
+  const M = MIX({ visible: false }); M.ctx.init();
   M.ctx.active(0, 1); M.ctx.active(1, 0); assert.deepStrictEqual(M.log, [], 'already in that state');
-  M.ctx.active(1, 1); M.ctx.active(1, 1); assert.deepStrictEqual(M.log, [['mute', 3, 0]]);
+  M.ctx.active(1, 1); M.ctx.active(1, 1); assert.deepStrictEqual(M.log, [['mute', 1, 0]]);
 });
 test('Device switches: the window M and the device switch stay in sync both ways', () => {
-  const M = makeMixer(SET()); M.ctx.opened();
+  const M = MIX(); M.ctx.opened();
   M.ctx.mute(0); assert.deepStrictEqual(M.devObj('dmute_0').msgs.set, [0]);
   M.ctx.active(0, 1); assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
 });
 test('Device switches: ignored before the device has loaded, e.g. Live restoring saved values', () => {
-  const M = makeMixer(SET()); M.ctx.active(0, 0); assert.deepStrictEqual(M.log, []);
+  const M = MIX(); M.ctx.active(0, 0); assert.deepStrictEqual(M.log, []);
 });
 test('A rename while stopped rescans by itself', () => {
   const L = makeLive(); assert.strictEqual(L.ctx.MAP[7], undefined);

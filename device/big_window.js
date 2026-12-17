@@ -1,4 +1,4 @@
-// Scales a window's contents to fit the window. Used by the large window and the mixer.
+// Scales the main window's contents (router and mixer) to fit the window.
 // Arguments: design width, design height, then the varnames of the objects to scale.
 // No Live API access and no shared state with song_jam_router.js, so a layout problem here
 // cannot affect scene launching.
@@ -15,6 +15,7 @@ var NAMES = [];
 for (var a = 3; a < jsarguments.length; a++) NAMES.push(jsarguments[a]);
 
 var base = null; // varname -> { obj, rect, font }, read once from the patch
+var placed = {}; // varname -> design rect set by mixer.js, overriding the patch
 var lastW = 0, lastH = 0;
 var failed = false;
 
@@ -24,8 +25,9 @@ function capture(patcher) {
 		var o = patcher.getnamed(NAMES[i]);
 		if (!o) throw new Error("no object named " + NAMES[i]);
 		var r = o.getboxattr("presentation_rect");
-		var f = o.getattr("fontsize");
-		result[NAMES[i]] = { obj: o, rect: [r[0], r[1], r[2], r[3]], font: f instanceof Array ? f[0] : f };
+		var f = o.maxclass === "panel" ? null : o.getattr("fontsize"); // panels have no text
+		var rect = placed[NAMES[i]] || [r[0], r[1], r[2], r[3]];
+		result[NAMES[i]] = { obj: o, rect: rect, font: f instanceof Array ? f[0] : f };
 	}
 	return result;
 }
@@ -39,13 +41,14 @@ function layout(w, h) {
 			Math.round(b.rect[0] * sx), Math.round(b.rect[1] * sy),
 			Math.round(b.rect[2] * sx), Math.round(b.rect[3] * sy)
 		]);
-		b.obj.setattr("fontsize", Math.max(MIN_FONT, Math.round(b.font * fontScale)));
+		if (typeof b.font === "number") b.obj.setattr("fontsize", Math.max(MIN_FONT, Math.round(b.font * fontScale)));
 	}
 }
 
-// Changes the width the layout treats as full size, and redraws on the next poll.
-function design(width) {
-	DESIGN_W = width;
+// Moves one object within the design layout (mixer strips), and redraws on the next poll.
+function place(name, x, y, w, h) {
+	placed[name] = [x, y, w, h];
+	if (base && base[name]) base[name].rect = placed[name];
 	lastW = 0;
 }
 
