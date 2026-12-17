@@ -206,7 +206,8 @@ CARD_BG = [0.135, 0.135, 0.145, 1.0]
 
 
 def card(box_id, rect, y):
-    """A rounded panel behind a group of controls. Added before them, so it draws underneath."""
+    """A rounded panel behind a group of controls. "background" puts it in Max's background
+    layer: without it Max can draw the panel over the controls and hide them."""
     add(
         box_id,
         maxclass="panel",
@@ -218,6 +219,7 @@ def card(box_id, rect, y):
         rounded=12,
         border=0,
         ignoreclick=1,
+        background=1,
         varname=box_id,
         patching_rect=[1000, y, 100, 40],
         presentation=1,
