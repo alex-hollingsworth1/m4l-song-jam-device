@@ -1,7 +1,7 @@
 // Mixer: one strip per return track, found from the Live Set. Its mute button mutes the return,
 // and PLAY/STOP act on the audio tracks with the same name, so return "A - KICK" pairs with
-// track "KICK". Shown in its own window, plus a MIDI-mappable mute button per return in the
-// device view. Separate from song_jam_router.js, from which it receives only the current scene
+// track "KICK". Shown in the lower half of the main window, plus a MIDI-mappable mute button per
+// return in the device view. Separate from song_jam_router.js, from which it receives only the current scene
 // number. ES5 only.
 
 autowatch = 0;
@@ -9,10 +9,11 @@ inlets = 1;
 outlets = 1;
 
 var MAX_STRIPS = 12;
-// Layout, matching mixer_view() in tools/build_device.py.
-var STRIP_PITCH = 92.5, SIDE_MARGIN = 10, STRIP_GAP = 2.5, MIN_COLUMNS = 3;
-var designWidth = 1120; // the window's width as built
-var fittedCount = -1;
+// Strip area in design coordinates, matching big_view() in tools/build_device.py. Strips share
+// the area's width, up to MAX_STRIP_W each, and are centred in it.
+var AREA_X = 32, AREA_W = 936, STRIP_GAP = 8, MAX_STRIP_W = 150;
+var ROWS = { name_: [498, 30], play_: [532, 56], stop_: [594, 56], mute_: [656, 56] };
+var placedCount = -1;
 var ICON_PLAYING = [0.36, 0.82, 0.62, 1]; // Live's transport play green
 var COLOR_ACTIVE = [1.0, 0.85, 0.0, 1]; // yellow = playing (unmuted), like Live's track activator
 var COLOR_OFF = [0.17, 0.17, 0.17, 1];
@@ -136,23 +137,21 @@ function build() {
 	pollIndex = 0;
 	if (!strips.length) setStatus("No return tracks found");
 	else setStatus(unmatched.length ? "No audio track named " + unmatched.join(", ") : "");
-	fitWindow();
+	place();
 }
 
-// Fits the window to the strips in use, keeping any zoom the user has set by resizing.
-// Runs only when the number of columns changes, so a chosen window size otherwise stays.
-function fitWindow() {
-	var win = this.patcher.wind;
-	if (!win || !win.visible) return; // fitted when the window is next opened
-	var columns = Math.max(strips.length, MIN_COLUMNS);
-	if (columns === fittedCount) return;
-	fittedCount = columns;
-	var width = 2 * SIDE_MARGIN + columns * STRIP_PITCH - STRIP_GAP;
-	var size = win.size;
-	var newWidth = Math.round(width * size[0] / designWidth);
-	designWidth = width;
-	outlet(0, "design", width);
-	win.size = [newWidth, size[1]];
+// Spreads the strips in use across the mixer area, centred, through big_window.js. Runs only
+// when the number of strips changes. The window's size is never changed.
+function place() {
+	if (strips.length === placedCount) return;
+	placedCount = strips.length;
+	var n = Math.max(strips.length, 1);
+	var w = Math.min(MAX_STRIP_W, (AREA_W - (n - 1) * STRIP_GAP) / n);
+	var x0 = AREA_X + (AREA_W - (n * w + (n - 1) * STRIP_GAP)) / 2;
+	for (var s = 0; s < strips.length; s++) {
+		var x = Math.round(x0 + s * (w + STRIP_GAP));
+		for (var part in ROWS) outlet(0, "place", part + s, x, ROWS[part][0], Math.round(w), ROWS[part][1]);
+	}
 }
 
 function scene(n) { curScene = n; }
@@ -176,7 +175,6 @@ function init() {
 // Sent each time the window is opened, so reopening also picks up renamed tracks.
 function opened() {
 	init();
-	fitWindow();
 }
 
 // Rebuilds if tracks or returns were added, removed or moved, so a button never acts on the

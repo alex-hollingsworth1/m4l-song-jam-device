@@ -201,62 +201,88 @@ def scaling(width, height, names, x):
     wire("m_poll", "win_js")
 
 
-def mixer_view():
-    """The mixer window. mixer.js finds the group tracks and hides any unused strips."""
+WINDOW_W, WINDOW_H = 1000, 736
+CARD_BG = [0.135, 0.135, 0.145, 1.0]
+
+
+def card(box_id, rect, y):
+    """A rounded panel behind a group of controls. Added before them, so it draws underneath."""
+    add(
+        box_id,
+        maxclass="panel",
+        numinlets=1,
+        numoutlets=0,
+        bgcolor=CARD_BG,
+        bgfillcolor_type="color",
+        bgfillcolor_color=CARD_BG,
+        rounded=12,
+        border=0,
+        ignoreclick=1,
+        varname=box_id,
+        patching_rect=[1000, y, 100, 40],
+        presentation=1,
+        presentation_rect=rect,
+    )
+
+
+def inlet(box_id, x):
+    add(box_id, maxclass="inlet", numinlets=0, numoutlets=1, outlettype=[""], patching_rect=[x, 10, 30, 30])
+
+
+def big_view():
+    """The main window: the router on top, the mixer below. Built with its own box and line lists."""
     global boxes, lines
     outer_boxes, outer_lines = boxes, lines
     boxes, lines = [], []
-    width, height, strip_w = 1120, 280, 90
-    add(
-        "in_pc",
-        maxclass="inlet",
-        numinlets=0,
-        numoutlets=1,
-        outlettype=[""],
-        patching_rect=[10, 10, 30, 30],
-    )
-    add(
-        "in_cfg",
-        maxclass="inlet",
-        numinlets=0,
-        numoutlets=1,
-        outlettype=[""],
-        patching_rect=[60, 10, 30, 30],
-    )
-    add(
-        "in_scene",
-        maxclass="inlet",
-        numinlets=0,
-        numoutlets=1,
-        outlettype=[""],
-        patching_rect=[110, 10, 30, 30],
-    )
-    add(
-        "in_cmd",
-        maxclass="inlet",
-        numinlets=0,
-        numoutlets=1,
-        outlettype=[""],
-        patching_rect=[160, 10, 30, 30],
-    )
-    add(
-        "out",
-        maxclass="outlet",
-        numinlets=1,
-        numoutlets=0,
-        patching_rect=[10, 240, 30, 30],
-    )
-    msg("m_cfg", 'presentation 1, topmost 1, title "Song Jam Mixer"', 60, 60)
+
+    # Inlet order follows x position: pcontrol, window setup, the router's 7 displays, the
+    # current scene for the mixer, then mixer commands from the device view.
+    inlet("in_pc", 10)
+    inlet("in_cfg", 60)
+    for i in range(7):
+        inlet(f"in_{i}", 110 + i * 50)
+    inlet("in_scene", 460)
+    inlet("in_cmd", 510)
+    add("out", maxclass="outlet", numinlets=1, numoutlets=0, patching_rect=[10, 400, 30, 30])
+    msg("m_cfg", 'presentation 1, topmost 1, title "Song Jam Router"', 60, 60)
     obj("thispatcher", "thispatcher", 1, 2, 60, 95, ["", ""])
     wire("in_cfg", "m_cfg")
     wire("m_cfg", "thispatcher")
 
-    obj("mix_js", "js mixer.js", 1, 1, 210, 190)
-    msg("m_opened", "opened", 210, 60)
-    msg("m_mix_on", "1", 300, 60)
-    obj("mix_metro", "metro 200", 2, 1, 300, 95, ["bang"])
-    obj("mix_defer", "deferlow", 1, 1, 300, 125)
-    msg("m_mix_poll", "poll", 300, 155)
+    # ---- router card ----
+    card("card_router", [12, 10, 976, 446], 20)
+    card("card_mixer", [12, 466, 976, 258], 70)
+    text("title", "--", [32, 18, 936, 50], 195, 34.0, WHITE)
+    wire("in_6", "title")
+    big_button("song", "SONG", [32, 74, 462, 100], 10, 44.0, "reqsong")
+    big_button("jam", "JAM", [506, 74, 462, 100], 100, 44.0, "reqjam")
+    obj("route", "route song jam", 3, 3, 110, 95)
+    wire("in_5", "route")
+    wire("route", "song", 0)
+    wire("route", "jam", 1)
+    rows = [("Section", 188, 44, 56, 0), ("Next", 250, 26, 38, 2), ("Bars left", 296, 44, 56, 3)]
+    for cap, y, size, h, i in rows:
+        text(f"cap_{i}", cap.upper(), [32, y + 10, 110, 22], 40 + i * 25, 12.0, GREY)
+        text(f"val_{i}", "--", [142, y, 826, h], 52 + i * 25, size, WHITE)
+        wire(f"in_{i}", f"val_{i}")
+    # Mode (outlet 1) is shown by the lit lamp, so it goes nowhere.
+    text("val_4", "", [32, 358, 936, 28], 170, 15.0, GREY)
+    wire("in_4", "val_4")
+    big_button("cancel", "CANCEL", [32, 394, 304, 50], 190, 20.0, "cancel")
+    big_button("prev", "RESTART", [348, 394, 304, 50], 370, 20.0, "prev", **icon("icon_restart.svg"))
+    big_button("next", "NEXT", [664, 394, 304, 50], 280, 20.0, "next")
+    router_names = ["card_router", "title", "song", "jam", "cancel", "prev", "next",
+                    "cap_0", "val_0", "cap_2", "val_2", "cap_3", "val_3", "val_4"]
+
+    # ---- mixer card ----
+    # mixer.js hides unused strips and spreads the rest across the card. Its layout constants
+    # (AREA_X, AREA_W, ROWS) must match the rects here.
+    obj("mix_js", "js mixer.js", 1, 1, 1210, 190)
+    msg("m_opened", "opened", 1210, 60)
+    msg("m_mix_on", "1", 1300, 60)
+    obj("mix_metro", "metro 200", 2, 1, 1300, 95, ["bang"])
+    obj("mix_defer", "deferlow", 1, 1, 1300, 125)
+    msg("m_mix_poll", "poll", 1300, 155)
     wire("in_cfg", "m_opened")
     wire("m_opened", "mix_js")
     wire("in_cfg", "m_mix_on")
@@ -266,167 +292,34 @@ def mixer_view():
     wire("m_mix_poll", "mix_js")
     wire("in_scene", "mix_js")
     wire("in_cmd", "mix_js")
-    # Tells the scaling script the layout width, once scaling() below has created it.
 
-    names = ["status"]
+    text("mix_head", "MIXER", [32, 474, 120, 20], 260, 12.0, GREY)
+    text("status", "", [150, 474, 660, 20], 280, 12.0, GREY)
+    mixer_names = ["card_mixer", "mix_head", "status"]
+    strip_w, gap = (936 - 11 * 8) / 12, 8
     for i in range(12):
-        x = 10 + i * (strip_w + 2.5)
-        text(
-            f"name_{i}",
-            "--",
-            [x, 10, strip_w, 40],
-            300 + i * 25,
-            12.0,
-            WHITE,
-            textjustification=1,
-        )
-        big_button(
-            f"play_{i}",
-            "PLAY",
-            [x, 54, strip_w, 58],
-            600 + i * 100,
-            14.0,
-            f"play {i}",
-            300,
-            **icon("icon_play.svg"),
-        )
-        big_button(
-            f"stop_{i}",
-            "STOP",
-            [x, 118, strip_w, 58],
-            600 + i * 100,
-            14.0,
-            f"stop {i}",
-            400,
-            **icon("icon_stop.svg"),
-        )
-        big_button(
-            f"mute_{i}",
-            "M",
-            [x, 182, strip_w, 58],
-            600 + i * 100,
-            18.0,
-            f"mute {i}",
-            500,
-        )
-        names += [f"name_{i}", f"play_{i}", f"stop_{i}", f"mute_{i}"]
-    big_button("unmute_all", "UNMUTE ALL", [10, 246, 120, 26], 1800, 12.0, "unmuteall", 500)
-    wire("m_unmute_all", "mix_js")
-    names.append("unmute_all")
-    text("status", "", [140, 246, 420, 26], 280, 13.0, GREY)
-    scaling(width, height, names, 400)
-    wire("mix_js", "win_js")
+        x = round(32 + i * (strip_w + gap))
+        w = round(strip_w)
+        text(f"name_{i}", "--", [x, 498, w, 30], 300 + i * 25, 12.0, WHITE, textjustification=1)
+        big_button(f"play_{i}", "PLAY", [x, 532, w, 56], 1400 + i * 100, 14.0, f"play {i}", 300, **icon("icon_play.svg"))
+        big_button(f"stop_{i}", "STOP", [x, 594, w, 56], 1400 + i * 100, 14.0, f"stop {i}", 400, **icon("icon_stop.svg"))
+        big_button(f"mute_{i}", "M", [x, 656, w, 56], 1400 + i * 100, 18.0, f"mute {i}", 500)
+        mixer_names += [f"name_{i}", f"play_{i}", f"stop_{i}", f"mute_{i}"]
+    big_button("unmute_all", "UNMUTE ALL", [828, 471, 140, 24], 2700, 11.0, "unmuteall", 500)
+    mixer_names.append("unmute_all")
 
-    # Buttons reach the script directly rather than through the patcher's outlet.
-    lines[:] = [l for l in lines if l["patchline"]["destination"][0] != "out"]
-    for b in boxes:
-        if b["box"]["id"].startswith("m_") and b["box"]["id"][2:7] in (
-            "play_",
-            "stop_",
-            "mute_",
-        ):
-            wire(b["box"]["id"], "mix_js")
+    scaling(WINDOW_W, WINDOW_H, router_names + mixer_names, 400)
+    wire("mix_js", "win_js")  # "place" messages for the strips
 
-    sub = window_patcher(width, height, 120.0, 420.0)
-    boxes, lines = outer_boxes, outer_lines
-    return sub
+    # Mixer buttons reach mixer.js directly; only the router's buttons use the outlet.
+    mixer_msgs = {"m_" + n for n in mixer_names}
+    lines[:] = [l for l in lines
+                if not (l["patchline"]["source"][0] in mixer_msgs and l["patchline"]["destination"][0] == "out")]
+    for m in sorted(mixer_msgs):
+        if any(b["box"]["id"] == m for b in boxes):
+            wire(m, "mix_js")
 
-
-def big_view():
-    """The large window's patcher, built with its own box and line lists."""
-    global boxes, lines
-    outer_boxes, outer_lines = boxes, lines
-    boxes, lines = [], []
-
-    # Inlet order follows x position. Inlet 0 belongs to pcontrol, inlet 1 configures the window.
-    add(
-        "in_pc",
-        maxclass="inlet",
-        numinlets=0,
-        numoutlets=1,
-        outlettype=[""],
-        patching_rect=[10, 10, 30, 30],
-    )
-    add(
-        "in_cfg",
-        maxclass="inlet",
-        numinlets=0,
-        numoutlets=1,
-        outlettype=[""],
-        patching_rect=[60, 10, 30, 30],
-    )
-    for i in range(7):
-        add(
-            f"in_{i}",
-            maxclass="inlet",
-            numinlets=0,
-            numoutlets=1,
-            outlettype=[""],
-            patching_rect=[110 + i * 50, 10, 30, 30],
-        )
-    add(
-        "out",
-        maxclass="outlet",
-        numinlets=1,
-        numoutlets=0,
-        patching_rect=[10, 400, 30, 30],
-    )
-    msg("m_cfg", 'presentation 1, topmost 1, title "Song Jam Router"', 60, 60)
-    obj("thispatcher", "thispatcher", 1, 2, 60, 95, ["", ""])
-    wire("in_cfg", "m_cfg")
-    wire("m_cfg", "thispatcher")
-
-    scaling(
-        720,
-        505,
-        [
-            "title",
-            "song",
-            "jam",
-            "cancel",
-            "prev",
-            "next",
-            "cap_0",
-            "val_0",
-            "cap_2",
-            "val_2",
-            "cap_3",
-            "val_3",
-            "val_4",
-        ],
-        400,
-    )
-
-    big_button("song", "SONG", [20, 80, 335, 110], 10, 44.0, "reqsong")
-    big_button("jam", "JAM", [365, 80, 335, 110], 100, 44.0, "reqjam")
-    big_button("cancel", "CANCEL", [20, 435, 220, 50], 190, 20.0, "cancel")
-    big_button("prev", "RESTART", [250, 435, 220, 50], 370, 20.0, "prev", **icon("icon_restart.svg"))
-    big_button("next", "NEXT", [480, 435, 220, 50], 280, 20.0, "next")
-    obj("route", "route song jam", 3, 3, 110, 95)
-    wire("in_5", "route")
-    wire("route", "song", 0)
-    wire("route", "jam", 1)
-
-    rows = [
-        ("Section", 205, 46, 60, 0),
-        ("Mode", 0, 0, 0, 1),
-        ("Next", 275, 26, 40, 2),
-        ("Bars left", 325, 46, 60, 3),
-    ]
-    for cap, y, size, h, i in rows:
-        if (
-            cap == "Mode"
-        ):  # already shown by the lit lamp; kept wired so all outlets are handled
-            continue
-        text(f"cap_{i}", cap, [20, y + 8, 110, 24], 40 + i * 25, 16.0, GREY)
-        text(f"val_{i}", "--", [130, y, 570, h], 52 + i * 25, size, WHITE)
-        wire(f"in_{i}", f"val_{i}")
-    text("val_4", "", [20, 395, 680, 30], 170, 15.0, GREY)
-    wire("in_4", "val_4")
-    text("title", "--", [20, 12, 680, 58], 195, 36.0, WHITE)
-    wire("in_6", "title")
-
-    sub = window_patcher(720, 505)
+    sub = window_patcher(WINDOW_W, WINDOW_H)
     boxes, lines = outer_boxes, outer_lines
     return sub
 
@@ -465,7 +358,7 @@ button("b_cancel", "CANCEL", "Cancel Pending", "Cancel", [6, 60, 96, 18], 260)
 # the device theme's text colour, so it matches the other device buttons.
 button("b_prev", "RESTART", "Restart Section", "Restart", [6, 81, 46, 18], 660, **svg_picture("icon_restart.svg"))
 button("b_next", "NEXT", "Manual Next", "Next", [56, 81, 46, 18], 340)
-button("b_rescan", "RESCAN", "Rescan Set", "Rescan", [6, 129, 96, 18], 420)
+button("b_rescan", "RESCAN", "Rescan Set", "Rescan", [6, 149, 96, 18], 420)
 for b, m, x in [
     ("b_song", "reqsong", 20),
     ("b_jam", "reqjam", 100),
@@ -500,15 +393,16 @@ wire("js", "val_status", 4)
 label("val_title", "--", [108, 2, WIDTH - 112, 20], 175, 14.0)
 wire("js", "val_title", 6)
 
-# Large window: a subpatcher opened by pcontrol. It lives inside the device, so freezing
-# needs no extra files. Its buttons have parameter_enable 0, so the mappable controls stay
-# the ones in the device view.
-button("b_window", "OPEN WINDOW", "Open Window", "Window", [6, 104, 96, 22], 500)
+# Main window (router and mixer): a subpatcher opened by pcontrol. It lives inside the device,
+# so freezing needs no extra files. Its buttons have parameter_enable 0, so the mappable
+# controls stay the ones in the device view. Its mixer runs from device load, so the device
+# switches work with the window closed.
+button("b_window", "OPEN WINDOW", "Open Window", "Window", [6, 104, 96, 40], 500)
 add(
     "big",
     maxclass="newobj",
     text="p BigView",
-    numinlets=9,
+    numinlets=11,
     numoutlets=1,
     outlettype=[""],
     patching_rect=[20, 400, 300, 22],
@@ -528,31 +422,8 @@ wire("pcontrol", "big")
 wire("defer_open", "big", 0, 1)
 for i in range(7):
     wire("js", "big", i, i + 2)
+wire("js", "big", 7, 9)  # current scene, for the mixer
 wire("big", "js")
-
-# Mixer window, opened the same way. It stays idle until first opened.
-button("b_mixer", "MIXER", "Open Mixer", "Mixer", [6, 149, 96, 18], 740)
-add(
-    "mixer",
-    maxclass="newobj",
-    text="p Mixer",
-    numinlets=4,
-    numoutlets=1,
-    outlettype=[""],
-    patching_rect=[340, 400, 300, 22],
-    patcher=mixer_view(),
-)
-msg("m_mix_open", "open", 740, 340)
-obj("mix_pcontrol", "pcontrol", 1, 1, 740, 370)
-obj("t_mix", "t b b", 1, 2, 830, 340, ["bang", "bang"])
-obj("defer_mix", "deferlow", 1, 1, 830, 370)
-wire("b_mixer", "t_mix")
-wire("t_mix", "defer_mix", 0)
-wire("t_mix", "m_mix_open", 1)
-wire("m_mix_open", "mix_pcontrol")
-wire("mix_pcontrol", "mixer")
-wire("defer_mix", "mixer", 0, 1)
-wire("js", "mixer", 7, 2)
 
 # MIDI-mappable on/off switches, one per return track: on (yellow) = return playing, off (grey)
 # = muted. Live can only map parameters in the device view, and maps notes and buttons onto
@@ -575,7 +446,7 @@ SWITCH_COLORS = {
     "textoffcolor": LIGHT_GREY,
 }
 obj("mix_cmd_defer", "deferlow", 1, 1, 900, 400)
-wire("mix_cmd_defer", "mixer", 0, 3)
+wire("mix_cmd_defer", "big", 0, 10)
 msg("m_mix_init", "init", 900, 340)
 wire("thisdevice", "m_mix_init")
 wire("m_mix_init", "mix_cmd_defer")
