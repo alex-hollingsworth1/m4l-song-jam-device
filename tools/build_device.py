@@ -280,7 +280,8 @@ def big_view():
     # ---- router card ----
     card("card_router", [12, 10, 976, 446], 20)
     card("card_mixer", [12, 466, 976, 258], 70, MIXER_BG)
-    text("title", "--", [32, 18, 936, 50], 195, 40.0, WHITE)
+    # The title stops short of the group mutes in the top-right.
+    text("title", "--", [32, 18, 504, 50], 195, 40.0, WHITE)
     wire("in_6", "title")
     big_button("song", "SONG", [32, 78, 462, 92], 10, 40.0, "reqsong")
     big_button("jam", "LOOP", [506, 78, 462, 92], 100, 40.0, "reqjam")
@@ -337,6 +338,12 @@ def big_view():
         mixer_names += [f"name_{i}", f"mute_{i}", f"vol_{i}"]
     big_button("unmute_all", "UNMUTE ALL", [828, 471, 140, 24], 2700, 11.0, "unmuteall", 500)
     mixer_names.append("unmute_all")
+    # Group mutes sit in the title row. They send to mixer.js, same as M.
+    groups = [("g_drums", "DRUMS", "group drums"), ("g_bass", "BASS", "group bass"),
+              ("g_mus", "MUS", "group mus"), ("g_vox", "VOX", "group vox")]
+    for i, (box_id, label, message) in enumerate(groups):
+        big_button(box_id, label, [548 + i * 107, 24, 99, 38], 2000 + i * 80, 12.0, message, 40)
+        mixer_names.append(box_id)
 
     scaling(WINDOW_W, WINDOW_H, router_names + mixer_names, 400)
     wire("mix_js", "win_js")  # "place" messages for the strips

@@ -540,10 +540,40 @@ test('Mixer: a 12-strip name is cut to its box, and a wider strip keeps it', () 
   assert.strictEqual(W.obj('name_0').msgs.set[0], 'DRUM AND BASS');
 });
 test('Mixer: says which returns have no audio track of the same name', () => {
-  const M = MIX(); M.ctx.opened(); assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX');
+  const M = MIX(); M.ctx.opened();
+  assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX. No return named SNARE, PERC, CYMBALS, KEYS, SYNTHS, GTR, STRINGS + BRASS, FX, LV, BV');
+});
+test('Mixer: a group mutes its open returns, and a second press opens them', () => {
+  const rets = [
+    { name: 'A - KICK' }, { name: 'B - SNARE', mute: 1 }, { name: 'C - PERC' },
+    { name: 'D - CYMBALS' }, { name: 'E - BASS' }, { name: 'F - LV' }, { name: 'G - STRINGS + BRASS' }
+  ];
+  const M = makeMixer(rets, []); M.ctx.opened();
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), YELLOW);
+  assert.strictEqual(M.obj('g_bass').msgs.activebgcolor.join(), YELLOW);
+  assert.strictEqual(M.obj('g_vox').msgs.activebgcolor.join(), YELLOW);
+  assert.strictEqual(M.obj('g_mus').msgs.activebgcolor.join(), YELLOW);
+  M.ctx.group('drums');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 1], ['mute', 2, 1], ['mute', 3, 1]]);
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), OFFC);
+  assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), OFFC);
+  M.ctx.group('drums');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(3), [['mute', 0, 0], ['mute', 1, 0], ['mute', 2, 0], ['mute', 3, 0]]);
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), YELLOW);
+  M.ctx.group('bass');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(-1), [['mute', 4, 1]]);
+  M.ctx.mute(6);
+  assert.strictEqual(M.obj('g_mus').msgs.activebgcolor.join(), OFFC);
+});
+test('Mixer: a group with no matching returns does nothing and says so', () => {
+  const M = makeMixer([{ name: 'A - KICK' }], []); M.ctx.opened();
+  M.ctx.group('vox');
+  assert.deepStrictEqual(M.log, []);
+  assert.strictEqual(M.obj('status').msgs.set[0], 'VOX: no return named LV, BV');
+  assert.strictEqual(M.obj('g_vox').msgs.activebgcolor.join(), OFFC);
 });
 test('Mixer: does nothing to Live before the device has loaded', () => {
-  const M = MIX(); M.ctx.scene(4); M.ctx.play(0); M.ctx.stop(0); M.ctx.mute(0); M.ctx.vol(0, 0.4); M.ctx.unmuteall(); M.ctx.poll();
+  const M = MIX(); M.ctx.scene(4); M.ctx.play(0); M.ctx.stop(0); M.ctx.mute(0); M.ctx.vol(0, 0.4); M.ctx.unmuteall(); M.ctx.group('drums'); M.ctx.poll();
   assert.deepStrictEqual(M.log, []); assert.strictEqual(M.watchers.length, 0);
 });
 test('Mixer: PLAY fires matching audio tracks (any case) in the current scene, skipping empty slots and groups', () => {
@@ -787,6 +817,15 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.deepStrictEqual(byId('mute_0').presentation_rect, [32, 532, 42, 56]);
   assert.deepStrictEqual(byId('name_0').presentation_rect, [32, 498, 71, 30]);
   assert.strictEqual(byId('title').fontsize, 40);
+  assert.deepStrictEqual(byId('title').presentation_rect, [32, 18, 504, 50]);
+  assert.strictEqual(byId('g_drums').text, 'DRUMS');
+  assert.deepStrictEqual(byId('g_drums').presentation_rect, [548, 24, 99, 38]);
+  assert.deepStrictEqual(byId('g_bass').presentation_rect, [655, 24, 99, 38]);
+  assert.deepStrictEqual(byId('g_mus').presentation_rect, [762, 24, 99, 38]);
+  assert.deepStrictEqual(byId('g_vox').presentation_rect, [869, 24, 99, 38]);
+  assert.strictEqual(byId('m_g_drums').text, 'group drums');
+  assert.strictEqual(byId('m_g_vox').text, 'group vox');
+  assert.ok(byId('win_js').text.includes(' g_drums'));
   assert.strictEqual(byId('val_0').fontsize, 44);
   assert.strictEqual(byId('val_2').fontsize, 26);
   assert.strictEqual(byId('val_3').fontsize, 28);
