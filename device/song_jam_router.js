@@ -598,7 +598,7 @@ function render(now) {
 		bars = "launching";
 	} else if (S.cur) {
 		var d = destination();
-		if (d) pending = sceneLabel(d) + (S.restart ? " (repeat)" : S.flip ? " (requested)" : "");
+		if (d) pending = sceneLabel(d) + (S.restart ? " (repeat)" : "");
 		else pending = S.mode === "jam" ? "Loop JAM" : "END: holds";
 		var B = nextBoundary(now);
 		if (B !== null) bars = String(Math.max(1, Math.ceil((B - now) / S.bar - 1e-6)));
