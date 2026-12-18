@@ -238,21 +238,28 @@ def scaling(width, height, names, x):
 
 WINDOW_W, WINDOW_H = 1000, 736
 CARD_BG = [0.135, 0.135, 0.145, 1.0]
+# A step darker than the router card, still above the window, so the two panels separate.
+MIXER_BG = [0.11, 0.11, 0.12, 1.0]
+CARD_BORDER = [0.28, 0.28, 0.3, 1.0]
+CAPTION = [0.78, 0.78, 0.78, 1.0]
+AMBER = [1.0, 0.67, 0.25, 1.0]
 
 
-def card(box_id, rect, y):
+def card(box_id, rect, y, fill=None):
     """A rounded panel behind a group of controls. "background" puts it in Max's background
     layer: without it Max can draw the panel over the controls and hide them."""
+    fill = CARD_BG if fill is None else fill
     add(
         box_id,
         maxclass="panel",
         numinlets=1,
         numoutlets=0,
-        bgcolor=CARD_BG,
+        bgcolor=fill,
         bgfillcolor_type="color",
-        bgfillcolor_color=CARD_BG,
+        bgfillcolor_color=fill,
         rounded=12,
-        border=0,
+        border=1,
+        bordercolor=CARD_BORDER,
         ignoreclick=1,
         background=1,
         varname=box_id,
@@ -288,7 +295,7 @@ def big_view():
 
     # ---- router card ----
     card("card_router", [12, 10, 976, 446], 20)
-    card("card_mixer", [12, 466, 976, 258], 70)
+    card("card_mixer", [12, 466, 976, 258], 70, MIXER_BG)
     text("title", "--", [32, 18, 936, 50], 195, 40.0, WHITE)
     wire("in_6", "title")
     big_button("song", "SONG", [32, 78, 462, 92], 10, 40.0, "reqsong")
@@ -297,13 +304,15 @@ def big_view():
     wire("in_5", "route")
     wire("route", "song", 0)
     wire("route", "jam", 1)
-    rows = [("Section", 188, 44, 56, 0), ("Next", 250, 26, 38, 2), ("Bars left", 296, 44, 56, 3)]
+    # Bars left sits near NEXT (26pt), not at the section's 44pt, so the count does not compete.
+    rows = [("Section", 188, 44, 56, 0), ("Next", 250, 26, 38, 2), ("Bars left", 296, 28, 42, 3)]
     for cap, y, size, h, i in rows:
-        text(f"cap_{i}", cap.upper(), [32, y + 10, 110, 22], 40 + i * 25, 12.0, GREY)
+        text(f"cap_{i}", cap.upper(), [32, y + 10, 110, 22], 40 + i * 25, 12.0, CAPTION)
         text(f"val_{i}", "--", [142, y, 826, h], 52 + i * 25, size, WHITE)
         wire(f"in_{i}", f"val_{i}")
     # Mode (outlet 1) is shown by the lit lamp, so it goes nowhere.
-    text("val_4", "", [32, 358, 936, 28], 170, 15.0, GREY)
+    # Warnings leave the caption grey: amber, not the caption colour.
+    text("val_4", "", [32, 358, 936, 28], 170, 15.0, AMBER)
     wire("in_4", "val_4")
     big_button("cancel", "CANCEL", [32, 394, 304, 50], 190, 20.0, "cancel")
     big_button("prev", "REPEAT", [348, 394, 304, 50], 370, 20.0, "prev")

@@ -198,11 +198,12 @@ test('Re-init after a device save does not fire anything', () => {
   const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(4); L.ctx.init(); L.adv(2);
   assert.deepStrictEqual(seq(L), [14]);
 });
-const GREEN = '18,171,52,255', PINK = '224,64,192,255', DARK = '43,43,43,255';
+const GREEN = '18,171,52,255', PINK = '224,64,192,255', DARK = '61,61,61,255', OFF_TEXT = '200,200,200,255';
 test('Lamps use the scene colours, not clip colours', () => {
   const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1);
   assert.strictEqual(L.lamp.song.activebgcolor, GREEN);
   assert.strictEqual(L.lamp.jam.activebgcolor, DARK);
+  assert.strictEqual(L.lamp.jam.activetextcolor, OFF_TEXT);
   assert.strictEqual(L.lamp.jam.activebgoncolor, PINK);
 });
 test('Clicked JAM blinks while pending, then is solid and SONG goes dark', () => {
@@ -520,6 +521,23 @@ test('Mixer: one strip per return, named without its own send letter, spares hid
   assert.strictEqual(M.obj('play_2').hidden, 0); assert.strictEqual(M.obj('play_3').hidden, 1);
   const X = makeMixer([{ name: 'X-RAY' }], []); X.ctx.opened(); assert.deepStrictEqual(X.obj('name_0').msgs.set, ['X-RAY']);
 });
+test('Mixer: a 12-strip name is cut to its box, and a wider strip keeps it', () => {
+  const dozen = names => makeMixer(Array.from({ length: 12 }, () => ({ name: 'A - ' + names })), []);
+  const M = dozen('DRUM AND BASS'); M.ctx.opened();
+  assert.strictEqual(M.obj('name_0').msgs.set[0], 'DRU\u2026');
+  assert.strictEqual(M.devObj('dmute_0').msgs.text[0], 'DRUM AND BASS');
+  const narrow = dozen('IIIII'); narrow.ctx.opened();
+  assert.strictEqual(narrow.obj('name_0').msgs.set[0], 'IIIII');
+  const wide = dozen('MMMMM'); wide.ctx.opened();
+  assert.strictEqual(wide.obj('name_0').msgs.set[0], 'MM\u2026');
+  const mark = '\uD83C\uDFB5';
+  const emoji = dozen('ABC' + mark + 'DEF'); emoji.ctx.opened();
+  assert.strictEqual(emoji.obj('name_0').msgs.set[0], 'ABC\u2026');
+  const full = dozen('\uFF37\uFF37\uFF37\uFF37'); full.ctx.opened();
+  assert.strictEqual(full.obj('name_0').msgs.set[0], '\uFF37\uFF37\u2026');
+  const W = makeMixer([{ name: 'A - DRUM AND BASS' }, { name: 'B - SNARE' }], []); W.ctx.opened();
+  assert.strictEqual(W.obj('name_0').msgs.set[0], 'DRUM AND BASS');
+});
 test('Mixer: says which returns have no audio track of the same name', () => {
   const M = MIX(); M.ctx.opened(); assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX');
 });
@@ -551,7 +569,10 @@ test('Mixer: UNMUTE ALL unmutes only muted returns', () => {
 });
 test('Mixer: PLAY lamp follows playing tracks, and polling stops when the window is closed', () => {
   const M = MIX(); M.ctx.opened(); M.tracks[2].playing = 1;
-  for (let i = 0; i < 3; i++) M.ctx.poll(); assert.strictEqual(M.obj('play_0').msgs.activetextcolor.join(), '0.36,0.82,0.62,1');
+  for (let i = 0; i < 3; i++) M.ctx.poll();
+  assert.strictEqual(M.obj('play_0').msgs.activetextcolor.join(), '0.36,0.82,0.62,1');
+  assert.strictEqual(M.obj('play_0').msgs.activebgcolor.join(), '0.14,0.3,0.24,1');
+  assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
   const C = MIX(); C.ctx.opened(); C.tracks[2].playing = 1; C.ctx.patcher.wind.visible = false; for (let i = 0; i < 3; i++) C.ctx.poll();
   assert.strictEqual(C.obj('play_0').msgs.activetextcolor.join(), '0.6,0.6,0.6,1');
 });
@@ -726,6 +747,18 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.deepStrictEqual(byId('name_0').presentation_rect, [32, 498, 41, 30]);
   assert.strictEqual(byId('play_0').presentation_rect[2], 41);
   assert.strictEqual(byId('title').fontsize, 40);
+  assert.strictEqual(byId('val_0').fontsize, 44);
+  assert.strictEqual(byId('val_2').fontsize, 26);
+  assert.strictEqual(byId('val_3').fontsize, 28);
+  assert.strictEqual(byId('val_3').presentation_rect[3], 42);
+  assert.deepStrictEqual(byId('val_4').textcolor, [1, 0.67, 0.25, 1]);
+  assert.deepStrictEqual(byId('cap_0').textcolor, [0.78, 0.78, 0.78, 1]);
+  assert.strictEqual(byId('card_router').border, 1);
+  assert.deepStrictEqual(byId('card_router').bordercolor, [0.28, 0.28, 0.3, 1]);
+  assert.deepStrictEqual(byId('card_router').bgcolor, [0.135, 0.135, 0.145, 1]);
+  assert.deepStrictEqual(byId('card_mixer').bgcolor, [0.11, 0.11, 0.12, 1]);
+  assert.deepStrictEqual(byId('card_mixer').bgfillcolor_color, [0.11, 0.11, 0.12, 1]);
+  assert.strictEqual(byId('prev').text, 'REPEAT');
   assert.deepStrictEqual(byId('song').presentation_rect, [32, 78, 462, 92]);
   assert.strictEqual(byId('song').fontsize, 40);
   assert.deepStrictEqual(byId('jam').presentation_rect, [506, 78, 462, 92]);

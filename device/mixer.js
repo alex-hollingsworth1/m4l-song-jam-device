@@ -16,6 +16,7 @@ var FADER_W = 26, FADER_GAP = 4;
 var ROWS = { name_: [498, 30], play_: [532, 56], stop_: [594, 56], mute_: [656, 56], vol_: [532, 180] };
 var placedCount = -1;
 var ICON_PLAYING = [0.36, 0.82, 0.62, 1]; // Live's transport play green
+var COLOR_PLAY = [0.14, 0.3, 0.24, 1]; // dim green behind that icon while the strip is playing
 var COLOR_ACTIVE = [1.0, 0.85, 0.0, 1]; // yellow = playing (unmuted), like Live's track activator
 var COLOR_OFF = [0.17, 0.17, 0.17, 1];
 var TEXT_ON = [0, 0, 0, 1];
@@ -53,7 +54,7 @@ function paint(o, color, text) {
 	o.message("activetextcolor", text[0], text[1], text[2], text[3]);
 }
 function paintPlay(i) {
-	paint(box("play_" + i), COLOR_OFF, strips[i].playing ? ICON_PLAYING : TEXT_OFF);
+	paint(box("play_" + i), strips[i].playing ? COLOR_PLAY : COLOR_OFF, strips[i].playing ? ICON_PLAYING : TEXT_OFF);
 }
 function paintMute(i) {
 	var muted = strips[i].muted;
@@ -114,6 +115,54 @@ function returnName(r) {
 	var short = name.replace(letter, "");
 	return short || name;
 }
+// Button width for the strips currently shown. Same figures as place().
+function buttonWidth(n) {
+	n = Math.max(n, 1);
+	var w = Math.min(MAX_STRIP_W, (AREA_W - (n - 1) * STRIP_GAP) / n);
+	return Math.round(w) - FADER_W - FADER_GAP;
+}
+// Approximate advance, in px, of one code point at 12pt. The name box does not clip, so a
+// narrow guess lets a wide letter or a full-width character draw into the next strip.
+function glyphWidth(cp) {
+	if (cp === 0x20) return 4;
+	if (cp === 0x4D || cp === 0x57 || cp === 0x6D || cp === 0x77) return 11;
+	if (cp >= 0x1100 && (cp <= 0x115F || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) ||
+		(cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE10 && cp <= 0xFE19) || (cp >= 0xFE30 && cp <= 0xFE6F) ||
+		(cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) || cp >= 0x10000)) return 12;
+	if (cp < 0x80) return 8;
+	return 10;
+}
+function nextChar(name, i) {
+	var hi = name.charCodeAt(i);
+	if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < name.length) {
+		var lo = name.charCodeAt(i + 1);
+		if (lo >= 0xDC00 && lo <= 0xDFFF) return { cp: (hi - 0xD800) * 0x400 + (lo - 0xDC00) + 0x10000, n: 2 };
+	}
+	return { cp: hi, n: 1 };
+}
+function textWidth(name) {
+	var w = 0;
+	for (var i = 0; i < name.length; ) {
+		var ch = nextChar(name, i);
+		w += glyphWidth(ch.cp);
+		i += ch.n;
+	}
+	return w;
+}
+// Keeps the label inside the name box. Cuts on a whole character, and leaves room for the ellipsis.
+function fitName(name, width) {
+	if (textWidth(name) <= width) return name;
+	var budget = width - 10, out = "", used = 0;
+	for (var i = 0; i < name.length; ) {
+		var ch = nextChar(name, i);
+		var w = glyphWidth(ch.cp);
+		if (used + w > budget) break;
+		out += name.substring(i, i + ch.n);
+		used += w;
+		i += ch.n;
+	}
+	return out + "\u2026";
+}
 
 // The set's track and return lists, compared to see whether a rebuild is needed.
 function setIds() {
@@ -143,6 +192,7 @@ function build() {
 			playing: false, volume: null, sent: null, watcher: null, volWatcher: null });
 	}
 	trackIds = setIds();
+	var nameWidth = buttonWidth(strips.length);
 	var unmatched = [];
 	for (var s = 0; s < MAX_STRIPS; s++) {
 		var used = s < strips.length;
@@ -151,7 +201,7 @@ function build() {
 		var dev = deviceButton(s);
 		if (dev) dev.hidden = used ? 0 : 1;
 		if (!used) continue;
-		box("name_" + s).message("set", strips[s].name);
+		box("name_" + s).message("set", fitName(strips[s].name, nameWidth));
 		if (dev) {
 			dev.message("text", strips[s].name);
 			dev.message("texton", strips[s].name);
@@ -179,8 +229,7 @@ function place() {
 	placedCount = strips.length;
 	var n = Math.max(strips.length, 1);
 	var w = Math.min(MAX_STRIP_W, (AREA_W - (n - 1) * STRIP_GAP) / n);
-	var rw = Math.round(w);
-	var bw = rw - FADER_W - FADER_GAP;
+	var bw = buttonWidth(strips.length);
 	var x0 = AREA_X + (AREA_W - (n * w + (n - 1) * STRIP_GAP)) / 2;
 	var buttons = ["name_", "play_", "stop_", "mute_"];
 	for (var s = 0; s < strips.length; s++) {
