@@ -841,7 +841,7 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.strictEqual(vol.parameter_enable, 0);
   assert.strictEqual(vol.size, 1);
   assert.strictEqual(vol.min, 0);
-  assert.deepStrictEqual(vol.knobcolor, [0.839, 0.69, 0, 1]);
+  assert.deepStrictEqual(vol.knobcolor, [0.45, 0.62, 0.78, 1]);
   assert.deepStrictEqual(vol.elementcolor, [0.2, 0.2, 0.2, 1]);
   assert.deepStrictEqual(vol.presentation_rect, [78, 532, 25, 180]);
   assert.strictEqual(byId('m_vol_0').text, 'vol 0 $1');

@@ -145,8 +145,8 @@ def big_button(box_id, value, rect, x, size, m, patch_y=300, **extra):
     wire("m_" + box_id, "out")
 
 
-# Darker than the mute yellow [1, 0.85, 0], so a fader and an open return stay distinct.
-FADER_COLOR = [0.839, 0.69, 0, 1]
+# Steel blue, so a fader stays distinct from the yellow mute button [1, 0.85, 0].
+FADER_COLOR = [0.45, 0.62, 0.78, 1]
 FADER_TRACK = [0.2, 0.2, 0.2, 1]
 FADER_W, FADER_GAP = 25, 4
 

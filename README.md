@@ -75,12 +75,12 @@ Name any scene `SONG: <title>`, and the device and large window show the title. 
 - **Resizing:** drag the window's edge and the contents scale to fit, including text size. Live fixes the device strip's height, so only the large window resizes.
 
 ## Mixer
-The lower half of the main window has one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). The name sits above an M button, with a fader beside them. The fader sets that return's volume in Live, in a darker yellow than the mute button, and M mutes the return. Volume and mute are separate. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window. The faders are plain sliders in the window, so they are not MIDI-mappable. A drag follows the mouse, and moving the fader in Live moves the window one.
+The lower half of the main window has one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). The name sits above an M button, with a fader beside them. The fader sets that return's volume in Live, in steel blue so it stays distinct from the yellow mute button, and M mutes the return. Volume and mute are separate. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window. The faders are plain sliders in the window, so they are not MIDI-mappable. A drag follows the mouse, and moving the fader in Live moves the window one.
 
 | Control | What it does |
 |---|---|
 | **M** | Mutes the return track. Yellow while playing, grey while muted |
-| **Fader** | Sets the return track's volume. 25px wide, darker yellow than M. Follows the fader in Live, including automation |
+| **Fader** | Sets the return track's volume. 25px wide, steel blue so it stays distinct from the yellow M. Follows the fader in Live, including automation |
 | **UNMUTE ALL** | Unmutes every return track in the mixer. Also in the device view, under the switches, where it can be MIDI-mapped |
 | **DRUMS, BASS, MUS, VOX** | A 2×2 block to the right of LOOP, level with SONG and LOOP. DRUMS and BASS on top, MUS and VOX below. Each mutes or unmutes a group of returns by name. Yellow while any return in the group is open, grey when all of them are muted |
 
