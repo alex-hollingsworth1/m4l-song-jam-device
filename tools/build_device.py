@@ -145,53 +145,37 @@ def big_button(box_id, value, rect, x, size, m, patch_y=300, **extra):
     wire("m_" + box_id, "out")
 
 
-def icon(svg):
-    """live.text attributes that draw an SVG in the button's text colour."""
-    return {
-        "usepicture": 1,
-        "pictures": [svg, svg],
-        "remapsvgcolors": 1,
-        "usesvgviewbox": 1,
-        "activetextcolor": GREY,
-        "activetextoncolor": WHITE,
-    }
-
-
 # Darker than the mute yellow [1, 0.85, 0], so a fader and an open return stay distinct.
 FADER_COLOR = [0.839, 0.69, 0, 1]
-FADER_W, FADER_GAP = 26, 4
+FADER_TRACK = [0.2, 0.2, 0.2, 1]
+FADER_W, FADER_GAP = 36, 4
 
 
-def live_slider(box_id, rect, x, index):
-    """A vertical fader. Stored as a hidden device parameter, and not MIDI-mappable."""
+def window_slider(box_id, rect, x, index):
+    """A vertical fader in the floating window.
+
+    A plain slider tracks a drag there. live.slider is a device parameter, and in this
+    window Live does not follow the mouse, so the thumb stays put until you let go.
+    """
     add(
         box_id,
-        maxclass="live.slider",
+        maxclass="slider",
         numinlets=1,
-        numoutlets=2,
-        outlettype=["", "float"],
-        orientation=0,
+        numoutlets=1,
+        outlettype=[""],
+        orientation=2,
         relative=0,
-        parameter_enable=1,
-        parameter_mappable=0,
-        showname=0,
-        shownumber=0,
-        slidercolor=FADER_COLOR,
-        tricolor=[1, 1, 1, 1],
+        floatoutput=1,
+        parameter_enable=0,
+        min=0.0,
+        size=1.0,
+        knobcolor=FADER_COLOR,
+        elementcolor=FADER_TRACK,
+        bgcolor=FADER_TRACK,
         varname=box_id,
-        patching_rect=[x, 600, 26, 80],
+        patching_rect=[x, 600, FADER_W, 80],
         presentation=1,
         presentation_rect=rect,
-        saved_attribute_attributes={
-            "valueof": {
-                "parameter_longname": f"Return {index + 1} Volume",
-                "parameter_mmax": 1.0,
-                "parameter_mmin": 0.0,
-                "parameter_shortname": f"R{index + 1} Vol",
-                "parameter_type": 0,
-                "parameter_visibility": 2,
-            }
-        },
     )
     msg("m_" + box_id, f"vol {index} $1", x, 690)
     wire(box_id, "m_" + box_id)
@@ -347,12 +331,10 @@ def big_view():
         x = round(32 + i * (strip_w + gap))
         w = round(strip_w)
         bw = w - FADER_W - FADER_GAP
-        text(f"name_{i}", "--", [x, 498, bw, 30], 300 + i * 25, 12.0, WHITE, textjustification=1)
-        big_button(f"play_{i}", "PLAY", [x, 532, bw, 56], 1400 + i * 100, 14.0, f"play {i}", 300, **icon("icon_play.svg"))
-        big_button(f"stop_{i}", "STOP", [x, 594, bw, 56], 1400 + i * 100, 14.0, f"stop {i}", 400, **icon("icon_stop.svg"))
-        big_button(f"mute_{i}", "M", [x, 656, bw, 56], 1400 + i * 100, 18.0, f"mute {i}", 500)
-        live_slider(f"vol_{i}", [x + bw + FADER_GAP, 532, FADER_W, 180], 1400 + i * 100, i)
-        mixer_names += [f"name_{i}", f"play_{i}", f"stop_{i}", f"mute_{i}", f"vol_{i}"]
+        text(f"name_{i}", "--", [x, 498, w, 30], 300 + i * 25, 12.0, WHITE, textjustification=1)
+        big_button(f"mute_{i}", "M", [x, 532, bw, 56], 1400 + i * 100, 18.0, f"mute {i}", 500)
+        window_slider(f"vol_{i}", [x + bw + FADER_GAP, 532, FADER_W, 180], 1400 + i * 100, i)
+        mixer_names += [f"name_{i}", f"mute_{i}", f"vol_{i}"]
     big_button("unmute_all", "UNMUTE ALL", [828, 471, 140, 24], 2700, 11.0, "unmuteall", 500)
     mixer_names.append("unmute_all")
 
