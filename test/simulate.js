@@ -506,9 +506,10 @@ function makeMixer(returns, tracks, opts = {}) {
     call(f) { log.push([f, this.path]); }
   }
   const sent = [];
-  const ctx = vm.createContext({ LiveAPI, Math, String, RegExp, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: devObj }, wind: { visible: opts.visible !== false, size: [1000, 736] } } });
+  const clock = { now: 0 };
+  const ctx = vm.createContext({ LiveAPI, Math, String, RegExp, Date: { now: () => clock.now }, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: devObj }, wind: { visible: opts.visible !== false, size: [1000, 736] } } });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../device/mixer.js'), 'utf8'), ctx);
-  return { ctx, log, obj, devObj, posts, returns, tracks, watchers, sent };
+  return { ctx, log, obj, devObj, posts, returns, tracks, watchers, sent, clock };
 }
 const RETS = () => [{ name: 'A-KICK' }, { name: 'B - Bass', mute: 1 }, { name: 'C-VOX' }];
 const TRKS = () => [{ name: 'DRUMS', group: 1 }, { name: 'kick', clips: [3, 7] }, { name: 'KICK', clips: [7] }, { name: 'KICK SYNTH', midi: 1, clips: [3] },
@@ -643,6 +644,24 @@ test('Mixer: a stale echo during a drag does not pull the fader back', () => {
   assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.5]);
   w.cb(['value', 0.9]);
   assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.5]);
+  w.cb(['value', 0.2]);
+  assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.2]);
+});
+test('Mixer: a slow Live ramp moves the fader when it is not being dragged', () => {
+  const rets = RETS(); rets[0].volume = 0.5;
+  const M = makeMixer(rets, TRKS(), { holdVolume: true }); M.ctx.opened();
+  const w = M.watchers.find(w => w._p === 'value' && w.path.endsWith('return_tracks 0 mixer_device volume'));
+  w.cb(['value', 0.5005]);
+  assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.5005]);
+});
+test('Mixer: a drag that never echoes stops blocking Live after a moment', () => {
+  const rets = RETS(); rets[0].volume = 0.5;
+  const M = makeMixer(rets, TRKS(), { holdVolume: true }); M.ctx.opened();
+  M.ctx.vol(0, 0.8);
+  const w = M.watchers.find(w => w._p === 'value' && w.path.endsWith('return_tracks 0 mixer_device volume'));
+  w.cb(['value', 0.2]);
+  assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.5]);
+  M.clock.now += 250;
   w.cb(['value', 0.2]);
   assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.2]);
 });

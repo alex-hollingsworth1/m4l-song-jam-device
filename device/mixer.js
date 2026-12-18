@@ -23,7 +23,7 @@ var TEXT_OFF = [0.6, 0.6, 0.6, 1];
 var api = null;
 var tracksWatcher = null;
 var returnsWatcher = null;
-var strips = []; // one per return: { name, kids, muted, volume, sent, dragging, watcher, volWatcher }
+var strips = []; // one per return: { name, kids, muted, volume, sent, dragUntil, watcher, volWatcher }
 var curScene = 0;
 var ready = false;
 var dirty = false;
@@ -82,14 +82,15 @@ function makeVolCallback(i) {
 		var v = +args[1];
 		strips[i].volume = v;
 		var sent = strips[i].sent;
-		// Echo of the value just sent. Setting the slider here would take it off the mouse.
-		if (sent !== null && Math.abs(v - sent) < 1e-3) {
+		var drag = strips[i].dragUntil && Date.now() < strips[i].dragUntil;
+		// Only a drag suppresses Live's echo. Setting the slider then would take it off
+		// the mouse. Any other change, including a slow ramp, moves the thumb.
+		if (drag && sent !== null && Math.abs(v - sent) < 1e-3) {
 			strips[i].sent = v;
-			strips[i].dragging = 0;
+			strips[i].dragUntil = 0;
 			return;
 		}
-		// An earlier echo from this same drag. The thumb is already ahead of it.
-		if (strips[i].dragging) return;
+		if (drag) return;
 		var o = box("vol_" + i);
 		if (o) o.message("set", v);
 		strips[i].sent = v;
@@ -102,7 +103,7 @@ function showVolume(i) {
 	var max = +first(p.get("max"));
 	strips[i].volume = +first(at(volPath(i)).get("value"));
 	strips[i].sent = strips[i].volume;
-	strips[i].dragging = 0;
+	strips[i].dragUntil = 0;
 	var o = box("vol_" + i);
 	if (!o) return;
 	o.message("setminmax", min, max);
@@ -191,7 +192,7 @@ function build() {
 	for (r = 0; r < count; r++) {
 		var name = returnName(r);
 		strips.push({ name: name, kids: byName[name.toLowerCase()] || [], muted: false,
-			volume: null, sent: null, dragging: 0, watcher: null, volWatcher: null });
+			volume: null, sent: null, dragUntil: 0, watcher: null, volWatcher: null });
 	}
 	trackIds = setIds();
 	var nameWidth = stripWidth(strips.length);
@@ -305,8 +306,8 @@ function stop(i) {
 }
 // The window fader. Skips a repeat of the value just sent, so the observer's echo does not
 // write it back. The skip is that sent value, not the last one Live has confirmed: a drag can
-// pass back through the confirmed value before the observer catches up. dragging tells the
-// observer to leave the thumb alone until Live has caught up with the latest value.
+// pass back through the confirmed value before the observer catches up. dragUntil is how long
+// the observer leaves the thumb alone. A matching echo clears it; otherwise it expires.
 function vol(i, v) {
 	if (!ready) return;
 	refresh();
@@ -314,7 +315,7 @@ function vol(i, v) {
 	v = +v;
 	var last = strips[i].sent !== null ? strips[i].sent : strips[i].volume;
 	if (last !== null && Math.abs(v - last) < 1e-4) return;
-	strips[i].dragging = 1;
+	strips[i].dragUntil = Date.now() + 250;
 	strips[i].sent = v;
 	at(volPath(i)).set("value", v);
 }
