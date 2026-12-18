@@ -206,8 +206,11 @@ test('Lamps use the scene colours, not clip colours', () => {
   assert.strictEqual(L.lamp.jam.activebgoncolor, PINK);
 });
 test('Clicked JAM blinks while pending, then is solid and SONG goes dark', () => {
-  const L = makeLive({ lens: { 14: 32, 12: 16 } }); start(L, 14); L.adv(1); L.ctx.reqjam();
+  const L = makeLive({ lens: { 14: 32, 12: 16 } }); start(L, 14); L.adv(1); L.ctx.reqjam(); L.ctx.tick();
+  assert.strictEqual(L.out[2], 'CHORUS 1 JAM');
+  assert.strictEqual(L.out[0], 'CHORUS 1');
   const seen = new Set(); for (let i = 0; i < 20; i++) { L.adv(0.1); seen.add(L.lamp.jam.activebgcolor); assert.strictEqual(L.lamp.song.activebgcolor, GREEN); }
+  assert.strictEqual(L.out[2], 'CHORUS 1 JAM');
   assert.deepStrictEqual([...seen].sort(), [DARK, PINK].sort());
   L.adv(32); assert.strictEqual(L.lamp.jam.activebgcolor, PINK); assert.strictEqual(L.lamp.song.activebgcolor, DARK);
   assert.deepStrictEqual(seq(L), [14, 12]);
