@@ -1,8 +1,8 @@
-// Mixer: one strip per return track, found from the Live Set. Its mute button mutes the return,
-// its fader is that return's volume, and PLAY/STOP act on the audio tracks with the same name,
-// so return "A - KICK" pairs with track "KICK". Shown in the lower half of the main window, plus
-// a MIDI-mappable mute button per return in the device view. Separate from song_jam_router.js,
-// from which it receives only the current scene number. ES5 only.
+// Mixer: one strip per return track, found from the Live Set. The window shows the return's
+// name, an M mute, and a fader for that return's volume. Return "A - KICK" still pairs with
+// track "KICK": play() and stop() remain for when those buttons come back, and nothing in the
+// window calls them. A MIDI-mappable mute per return sits in the device view. Separate from
+// song_jam_router.js, from which it receives only the current scene number. ES5 only.
 
 autowatch = 0;
 inlets = 1;
@@ -12,11 +12,9 @@ var MAX_STRIPS = 12;
 // Strip area in design coordinates, matching big_view() in tools/build_device.py. Strips share
 // the area's width, up to MAX_STRIP_W each, and are centred in it.
 var AREA_X = 32, AREA_W = 936, STRIP_GAP = 8, MAX_STRIP_W = 150;
-var FADER_W = 26, FADER_GAP = 4;
-var ROWS = { name_: [498, 30], play_: [532, 56], stop_: [594, 56], mute_: [656, 56], vol_: [532, 180] };
+var FADER_W = 36, FADER_GAP = 4;
+var ROWS = { name_: [498, 30], mute_: [532, 56], vol_: [532, 180] };
 var placedCount = -1;
-var ICON_PLAYING = [0.36, 0.82, 0.62, 1]; // Live's transport play green
-var COLOR_PLAY = [0.14, 0.3, 0.24, 1]; // dim green behind that icon while the strip is playing
 var COLOR_ACTIVE = [1.0, 0.85, 0.0, 1]; // yellow = playing (unmuted), like Live's track activator
 var COLOR_OFF = [0.17, 0.17, 0.17, 1];
 var TEXT_ON = [0, 0, 0, 1];
@@ -25,12 +23,11 @@ var TEXT_OFF = [0.6, 0.6, 0.6, 1];
 var api = null;
 var tracksWatcher = null;
 var returnsWatcher = null;
-var strips = []; // one per return: { name, kids, muted, playing, volume, watcher, volWatcher }
+var strips = []; // one per return: { name, kids, muted, volume, sent, dragUntil, watcher, volWatcher }
 var curScene = 0;
 var ready = false;
 var dirty = false;
 var trackIds = "";
-var pollIndex = 0;
 
 function first(v) { return (v && v.length !== undefined && typeof v !== "string") ? v[0] : v; }
 function clean(x) { return String(x).replace(/^[\s"]+|[\s"]+$/g, ""); }
@@ -52,9 +49,6 @@ function paint(o, color, text) {
 	if (!o) return;
 	o.message("activebgcolor", color[0], color[1], color[2], color[3]);
 	o.message("activetextcolor", text[0], text[1], text[2], text[3]);
-}
-function paintPlay(i) {
-	paint(box("play_" + i), strips[i].playing ? COLOR_PLAY : COLOR_OFF, strips[i].playing ? ICON_PLAYING : TEXT_OFF);
 }
 function paintMute(i) {
 	var muted = strips[i].muted;
@@ -84,14 +78,22 @@ function makeMuteCallback(i) {
 }
 function makeVolCallback(i) {
 	return function (args) {
-		if (args && args[0] === "value" && strips[i]) {
-			strips[i].volume = +args[1];
-			var o = box("vol_" + i);
-			if (o) o.message("set", strips[i].volume);
-			// Live moved the volume. Compare the next drag with this, so a return to the
-			// level sent before this change is still written.
-			strips[i].sent = strips[i].volume;
+		if (!(args && args[0] === "value" && strips[i])) return;
+		var v = +args[1];
+		strips[i].volume = v;
+		var sent = strips[i].sent;
+		var drag = strips[i].dragUntil && Date.now() < strips[i].dragUntil;
+		// Only a drag suppresses Live's echo. Setting the slider then would take it off
+		// the mouse. Any other change, including a slow ramp, moves the thumb.
+		if (drag && sent !== null && Math.abs(v - sent) < 1e-3) {
+			strips[i].sent = v;
+			strips[i].dragUntil = 0;
+			return;
 		}
+		if (drag) return;
+		var o = box("vol_" + i);
+		if (o) o.message("set", v);
+		strips[i].sent = v;
 	};
 }
 // Reads the return's volume parameter and shows it without sending the value back.
@@ -101,9 +103,10 @@ function showVolume(i) {
 	var max = +first(p.get("max"));
 	strips[i].volume = +first(at(volPath(i)).get("value"));
 	strips[i].sent = strips[i].volume;
+	strips[i].dragUntil = 0;
 	var o = box("vol_" + i);
 	if (!o) return;
-	o.message("_parameter_range", min, max);
+	o.message("setminmax", min, max);
 	o.message("set", strips[i].volume);
 }
 
@@ -115,11 +118,11 @@ function returnName(r) {
 	var short = name.replace(letter, "");
 	return short || name;
 }
-// Button width for the strips currently shown. Same figures as place().
-function buttonWidth(n) {
+// Strip and mute widths for the strips currently shown. Same figures as place().
+function stripWidth(n) {
 	n = Math.max(n, 1);
 	var w = Math.min(MAX_STRIP_W, (AREA_W - (n - 1) * STRIP_GAP) / n);
-	return Math.round(w) - FADER_W - FADER_GAP;
+	return Math.round(w);
 }
 // Approximate advance, in px, of one code point at 12pt. The name box does not clip, so a
 // narrow guess lets a wide letter or a full-width character draw into the next strip.
@@ -169,8 +172,8 @@ function setIds() {
 	return String(at("live_set").get("tracks")) + "|" + String(at("live_set").get("return_tracks"));
 }
 
-// One strip per return. PLAY/STOP use every non-group track whose name matches the return's,
-// ignoring case.
+// One strip per return. play() and stop() use every non-group track whose name matches the
+// return's, ignoring case.
 function build() {
 	unwatch();
 	var count = at("live_set").getcount("return_tracks");
@@ -189,14 +192,14 @@ function build() {
 	for (r = 0; r < count; r++) {
 		var name = returnName(r);
 		strips.push({ name: name, kids: byName[name.toLowerCase()] || [], muted: false,
-			playing: false, volume: null, sent: null, watcher: null, volWatcher: null });
+			volume: null, sent: null, dragUntil: 0, watcher: null, volWatcher: null });
 	}
 	trackIds = setIds();
-	var nameWidth = buttonWidth(strips.length);
+	var nameWidth = stripWidth(strips.length);
 	var unmatched = [];
 	for (var s = 0; s < MAX_STRIPS; s++) {
 		var used = s < strips.length;
-		var parts = ["name_", "play_", "stop_", "mute_", "vol_"];
+		var parts = ["name_", "mute_", "vol_"];
 		for (var p = 0; p < parts.length; p++) box(parts[p] + s).hidden = used ? 0 : 1;
 		var dev = deviceButton(s);
 		if (dev) dev.hidden = used ? 0 : 1;
@@ -213,10 +216,8 @@ function build() {
 		showVolume(s);
 		strips[s].volWatcher = new LiveAPI(makeVolCallback(s), volPath(s));
 		strips[s].volWatcher.property = "value";
-		paintPlay(s);
 		paintMute(s);
 	}
-	pollIndex = 0;
 	if (!strips.length) setStatus("No return tracks found");
 	else setStatus(unmatched.length ? "No audio track named " + unmatched.join(", ") : "");
 	place();
@@ -229,15 +230,13 @@ function place() {
 	placedCount = strips.length;
 	var n = Math.max(strips.length, 1);
 	var w = Math.min(MAX_STRIP_W, (AREA_W - (n - 1) * STRIP_GAP) / n);
-	var bw = buttonWidth(strips.length);
+	var sw = stripWidth(strips.length);
+	var bw = sw - FADER_W - FADER_GAP;
 	var x0 = AREA_X + (AREA_W - (n * w + (n - 1) * STRIP_GAP)) / 2;
-	var buttons = ["name_", "play_", "stop_", "mute_"];
 	for (var s = 0; s < strips.length; s++) {
 		var x = Math.round(x0 + s * (w + STRIP_GAP));
-		for (var p = 0; p < buttons.length; p++) {
-			var part = buttons[p];
-			outlet(0, "place", part + s, x, ROWS[part][0], bw, ROWS[part][1]);
-		}
+		outlet(0, "place", "name_" + s, x, ROWS.name_[0], sw, ROWS.name_[1]);
+		outlet(0, "place", "mute_" + s, x, ROWS.mute_[0], bw, ROWS.mute_[1]);
 		outlet(0, "place", "vol_" + s, x + bw + FADER_GAP, ROWS.vol_[0], FADER_W, ROWS.vol_[1]);
 	}
 }
@@ -273,22 +272,12 @@ function refresh() {
 	if (setIds() !== trackIds) build();
 }
 
-// Checks one strip per call, and only while the window is visible, to keep the load small.
+// Picks up added or moved tracks, and only while the window is visible.
 function poll() {
 	if (!ready) return;
 	var win = this.patcher.wind;
 	if (!win || !win.visible) return;
 	refresh();
-	if (!strips.length) return;
-	pollIndex = (pollIndex + 1) % strips.length;
-	var s = strips[pollIndex], playing = false;
-	for (var k = 0; k < s.kids.length && !playing; k++) {
-		playing = first(at(trackPath(s.kids[k])).get("playing_slot_index")) >= 0;
-	}
-	if (playing !== s.playing) {
-		s.playing = playing;
-		paintPlay(pollIndex);
-	}
 }
 
 // PLAY launches the matching tracks' clips from the current section's scene, through Global
@@ -317,7 +306,8 @@ function stop(i) {
 }
 // The window fader. Skips a repeat of the value just sent, so the observer's echo does not
 // write it back. The skip is that sent value, not the last one Live has confirmed: a drag can
-// pass back through the confirmed value before the observer catches up.
+// pass back through the confirmed value before the observer catches up. dragUntil is how long
+// the observer leaves the thumb alone. A matching echo clears it; otherwise it expires.
 function vol(i, v) {
 	if (!ready) return;
 	refresh();
@@ -325,6 +315,7 @@ function vol(i, v) {
 	v = +v;
 	var last = strips[i].sent !== null ? strips[i].sent : strips[i].volume;
 	if (last !== null && Math.abs(v - last) < 1e-4) return;
+	strips[i].dragUntil = Date.now() + 250;
 	strips[i].sent = v;
 	at(volPath(i)).set("value", v);
 }

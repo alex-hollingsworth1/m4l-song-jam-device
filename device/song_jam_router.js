@@ -210,8 +210,10 @@ function buildSections() {
 		if (j) {
 			jams.push({ n: n, base: j.base, plain: j.plain, bars: p.bars, raw: cleanName(raw) });
 		} else {
-			var s = { name: p.label, key: p.key, song: n, songBars: p.bars, jam: 0, jamAlts: [], jamBars: {}, jamList: [],
-				title: index.titles.length - 1 };
+			var s = {
+				name: p.label, key: p.key, song: n, songBars: p.bars, jam: 0, jamAlts: [], jamBars: {}, jamList: [],
+				title: index.titles.length - 1
+			};
 			(byKey[p.key] = byKey[p.key] || []).push(s);
 			songs.push(s);
 		}
