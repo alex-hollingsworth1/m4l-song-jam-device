@@ -51,9 +51,35 @@ function deviceButton(i) {
 	return parent ? parent.getnamed("dmute_" + i) : null;
 }
 
-// The status comment does not clip. 780px is its box, at the same 12pt as the strip names.
+// The status comment does not clip. Glyph widths are for 12pt. The window later scales the
+// box with the width and the font with the tighter axis, and the font stops at 8pt, so a
+// line fitted to the 780px design box can run into UNMUTE ALL after a shrink.
 var STATUS_W = 780;
-function setStatus(text) { box("status").message("set", fitName(String(text), STATUS_W)); }
+var statusText = "";
+var statusShown = null;
+function statusFitWidth() {
+	var w = STATUS_W, f = 12, o = box("status");
+	if (o && o.getboxattr && o.getattr) {
+		var r = o.getboxattr("presentation_rect");
+		var font = o.getattr("fontsize");
+		if (font instanceof Array) font = font[0];
+		if (r && r.length >= 3 && r[2] > 0) w = r[2];
+		if (typeof font === "number" && font > 0) f = font;
+	}
+	return w * 12 / f;
+}
+function showStatus() {
+	var o = box("status");
+	if (!o) return;
+	var fitted = fitName(statusText, statusFitWidth());
+	if (fitted === statusShown) return;
+	statusShown = fitted;
+	o.message("set", fitted);
+}
+function setStatus(text) {
+	statusText = String(text);
+	showStatus();
+}
 
 function paint(o, color, text) {
 	if (!o) return;
@@ -331,10 +357,12 @@ function refresh() {
 }
 
 // Picks up added or moved tracks, and only while the window is visible.
+// Also refits the status line after the window scale changes the box or the font.
 function poll() {
 	if (!ready) return;
 	var win = this.patcher.wind;
 	if (!win || !win.visible) return;
+	showStatus();
 	refresh();
 }
 

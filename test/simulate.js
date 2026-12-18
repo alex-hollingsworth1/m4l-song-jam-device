@@ -547,6 +547,28 @@ test('Mixer: says which returns have no audio track of the same name', () => {
   const M = MIX(); M.ctx.opened();
   assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX. No return named SNARE, PERC, CYMBALS, KEYS, SYNTHS, GTR, STRINGS + BRASS, FX, \u2026');
 });
+test('Mixer: a shrunk window refits the status line inside the scaled box', () => {
+  const M = MIX();
+  const status = M.obj('status');
+  status.rect = [32, 474, 780, 20];
+  status.font = 12;
+  status.getboxattr = () => status.rect;
+  status.getattr = () => status.font;
+  M.ctx.opened();
+  const design = status.msgs.set[0];
+  assert.ok(design.endsWith('\u2026'));
+  // Half-width window: the box is 390px, and the 12pt font floors at 8pt.
+  status.rect = [16, 237, 390, 10];
+  status.font = 8;
+  M.ctx.poll();
+  const shrunk = status.msgs.set[0];
+  assert.ok(shrunk.length < design.length);
+  assert.ok(M.ctx.textWidth(shrunk) * 8 / 12 <= 390);
+  status.rect = [32, 474, 780, 20];
+  status.font = 12;
+  M.ctx.poll();
+  assert.strictEqual(status.msgs.set[0], design);
+});
 test('Mixer: a group mutes its open returns, and a second press opens them', () => {
   const rets = [
     { name: 'A - KICK' }, { name: 'B - SNARE', mute: 1 }, { name: 'C - PERC' },
