@@ -157,6 +157,45 @@ def icon(svg):
     }
 
 
+# Darker than the mute yellow [1, 0.85, 0], so a fader and an open return stay distinct.
+FADER_COLOR = [0.839, 0.69, 0, 1]
+FADER_W, FADER_GAP = 26, 4
+
+
+def live_slider(box_id, rect, x, index):
+    """A vertical fader. Not a device parameter, so Live cannot MIDI-map the window."""
+    add(
+        box_id,
+        maxclass="live.slider",
+        numinlets=1,
+        numoutlets=2,
+        outlettype=["", "float"],
+        orientation=0,
+        relative=0,
+        parameter_enable=0,
+        parameter_mappable=0,
+        showname=0,
+        shownumber=0,
+        slidercolor=FADER_COLOR,
+        tricolor=[1, 1, 1, 1],
+        varname=box_id,
+        patching_rect=[x, 600, 26, 80],
+        presentation=1,
+        presentation_rect=rect,
+        saved_attribute_attributes={
+            "valueof": {
+                "parameter_longname": f"Return {index + 1} Volume",
+                "parameter_mmax": 1.0,
+                "parameter_mmin": 0.0,
+                "parameter_shortname": f"R{index + 1} Vol",
+                "parameter_type": 0,
+            }
+        },
+    )
+    msg("m_" + box_id, f"vol {index} $1", x, 690)
+    wire(box_id, "m_" + box_id)
+
+
 def window_patcher(width, height, x=200.0, y=120.0):
     return {
         "fileversion": 1,
@@ -249,10 +288,10 @@ def big_view():
     # ---- router card ----
     card("card_router", [12, 10, 976, 446], 20)
     card("card_mixer", [12, 466, 976, 258], 70)
-    text("title", "--", [32, 18, 936, 50], 195, 34.0, WHITE)
+    text("title", "--", [32, 18, 936, 50], 195, 40.0, WHITE)
     wire("in_6", "title")
-    big_button("song", "SONG", [32, 74, 462, 100], 10, 44.0, "reqsong")
-    big_button("jam", "LOOP", [506, 74, 462, 100], 100, 44.0, "reqjam")
+    big_button("song", "SONG", [32, 78, 462, 92], 10, 40.0, "reqsong")
+    big_button("jam", "LOOP", [506, 78, 462, 92], 100, 40.0, "reqjam")
     obj("route", "route song jam", 3, 3, 110, 95)
     wire("in_5", "route")
     wire("route", "song", 0)
@@ -290,18 +329,20 @@ def big_view():
     wire("in_scene", "mix_js")
     wire("in_cmd", "mix_js")
 
-    text("mix_head", "MIXER", [32, 474, 120, 20], 260, 12.0, GREY)
-    text("status", "", [150, 474, 660, 20], 280, 12.0, GREY)
-    mixer_names = ["card_mixer", "mix_head", "status"]
+    # No MIXER heading. The status line starts at the left and stops short of UNMUTE ALL.
+    text("status", "", [32, 474, 780, 20], 280, 12.0, GREY)
+    mixer_names = ["card_mixer", "status"]
     strip_w, gap = (936 - 11 * 8) / 12, 8
     for i in range(12):
         x = round(32 + i * (strip_w + gap))
         w = round(strip_w)
-        text(f"name_{i}", "--", [x, 498, w, 30], 300 + i * 25, 12.0, WHITE, textjustification=1)
-        big_button(f"play_{i}", "PLAY", [x, 532, w, 56], 1400 + i * 100, 14.0, f"play {i}", 300, **icon("icon_play.svg"))
-        big_button(f"stop_{i}", "STOP", [x, 594, w, 56], 1400 + i * 100, 14.0, f"stop {i}", 400, **icon("icon_stop.svg"))
-        big_button(f"mute_{i}", "M", [x, 656, w, 56], 1400 + i * 100, 18.0, f"mute {i}", 500)
-        mixer_names += [f"name_{i}", f"play_{i}", f"stop_{i}", f"mute_{i}"]
+        bw = w - FADER_W - FADER_GAP
+        text(f"name_{i}", "--", [x, 498, bw, 30], 300 + i * 25, 12.0, WHITE, textjustification=1)
+        big_button(f"play_{i}", "PLAY", [x, 532, bw, 56], 1400 + i * 100, 14.0, f"play {i}", 300, **icon("icon_play.svg"))
+        big_button(f"stop_{i}", "STOP", [x, 594, bw, 56], 1400 + i * 100, 14.0, f"stop {i}", 400, **icon("icon_stop.svg"))
+        big_button(f"mute_{i}", "M", [x, 656, bw, 56], 1400 + i * 100, 18.0, f"mute {i}", 500)
+        live_slider(f"vol_{i}", [x + bw + FADER_GAP, 532, FADER_W, 180], 1400 + i * 100, i)
+        mixer_names += [f"name_{i}", f"play_{i}", f"stop_{i}", f"mute_{i}", f"vol_{i}"]
     big_button("unmute_all", "UNMUTE ALL", [828, 471, 140, 24], 2700, 11.0, "unmuteall", 500)
     mixer_names.append("unmute_all")
 

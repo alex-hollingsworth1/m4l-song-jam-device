@@ -1,8 +1,8 @@
 // Mixer: one strip per return track, found from the Live Set. Its mute button mutes the return,
-// and PLAY/STOP act on the audio tracks with the same name, so return "A - KICK" pairs with
-// track "KICK". Shown in the lower half of the main window, plus a MIDI-mappable mute button per
-// return in the device view. Separate from song_jam_router.js, from which it receives only the current scene
-// number. ES5 only.
+// its fader is that return's volume, and PLAY/STOP act on the audio tracks with the same name,
+// so return "A - KICK" pairs with track "KICK". Shown in the lower half of the main window, plus
+// a MIDI-mappable mute button per return in the device view. Separate from song_jam_router.js,
+// from which it receives only the current scene number. ES5 only.
 
 autowatch = 0;
 inlets = 1;
@@ -12,7 +12,8 @@ var MAX_STRIPS = 12;
 // Strip area in design coordinates, matching big_view() in tools/build_device.py. Strips share
 // the area's width, up to MAX_STRIP_W each, and are centred in it.
 var AREA_X = 32, AREA_W = 936, STRIP_GAP = 8, MAX_STRIP_W = 150;
-var ROWS = { name_: [498, 30], play_: [532, 56], stop_: [594, 56], mute_: [656, 56] };
+var FADER_W = 26, FADER_GAP = 4;
+var ROWS = { name_: [498, 30], play_: [532, 56], stop_: [594, 56], mute_: [656, 56], vol_: [532, 180] };
 var placedCount = -1;
 var ICON_PLAYING = [0.36, 0.82, 0.62, 1]; // Live's transport play green
 var COLOR_ACTIVE = [1.0, 0.85, 0.0, 1]; // yellow = playing (unmuted), like Live's track activator
@@ -23,7 +24,7 @@ var TEXT_OFF = [0.6, 0.6, 0.6, 1];
 var api = null;
 var tracksWatcher = null;
 var returnsWatcher = null;
-var strips = []; // one per return: { name, kids: [track indexes], muted, playing, watcher }
+var strips = []; // one per return: { name, kids, muted, playing, volume, watcher, volWatcher }
 var curScene = 0;
 var ready = false;
 var dirty = false;
@@ -35,6 +36,7 @@ function clean(x) { return String(x).replace(/^[\s"]+|[\s"]+$/g, ""); }
 function at(path) { api.goto(path); return api; }
 function trackPath(t) { return "live_set tracks " + t; }
 function returnPath(r) { return "live_set return_tracks " + r; }
+function volPath(r) { return returnPath(r) + " mixer_device volume"; }
 function box(name) { return this.patcher.getnamed(name); }
 // The device view's mute buttons live in the parent patcher, because Live can only MIDI-map
 // parameters shown in the device.
@@ -63,7 +65,10 @@ function paintMute(i) {
 }
 
 function unwatch() {
-	for (var i = 0; i < strips.length; i++) strips[i].watcher.property = "";
+	for (var i = 0; i < strips.length; i++) {
+		if (strips[i].watcher) strips[i].watcher.property = "";
+		if (strips[i].volWatcher) strips[i].volWatcher.property = "";
+	}
 	strips = [];
 }
 
@@ -75,6 +80,26 @@ function makeMuteCallback(i) {
 			paintMute(i);
 		}
 	};
+}
+function makeVolCallback(i) {
+	return function (args) {
+		if (args && args[0] === "value" && strips[i]) {
+			strips[i].volume = +args[1];
+			var o = box("vol_" + i);
+			if (o) o.message("set", strips[i].volume);
+		}
+	};
+}
+// Reads the return's volume parameter and shows it without sending the value back.
+function showVolume(i) {
+	var p = at(volPath(i));
+	var min = +first(p.get("min"));
+	var max = +first(p.get("max"));
+	strips[i].volume = +first(at(volPath(i)).get("value"));
+	var o = box("vol_" + i);
+	if (!o) return;
+	o.message("_parameter_range", min, max);
+	o.message("set", strips[i].volume);
 }
 
 // A return's name without its send letter, so "A - KICK" shows as "KICK". Only this return's
@@ -111,13 +136,13 @@ function build() {
 	for (r = 0; r < count; r++) {
 		var name = returnName(r);
 		strips.push({ name: name, kids: byName[name.toLowerCase()] || [], muted: false,
-			playing: false, watcher: null });
+			playing: false, volume: null, watcher: null, volWatcher: null });
 	}
 	trackIds = setIds();
 	var unmatched = [];
 	for (var s = 0; s < MAX_STRIPS; s++) {
 		var used = s < strips.length;
-		var parts = ["name_", "play_", "stop_", "mute_"];
+		var parts = ["name_", "play_", "stop_", "mute_", "vol_"];
 		for (var p = 0; p < parts.length; p++) box(parts[p] + s).hidden = used ? 0 : 1;
 		var dev = deviceButton(s);
 		if (dev) dev.hidden = used ? 0 : 1;
@@ -131,6 +156,9 @@ function build() {
 		strips[s].muted = !!first(at(returnPath(s)).get("mute"));
 		strips[s].watcher = new LiveAPI(makeMuteCallback(s), returnPath(s));
 		strips[s].watcher.property = "mute";
+		showVolume(s);
+		strips[s].volWatcher = new LiveAPI(makeVolCallback(s), volPath(s));
+		strips[s].volWatcher.property = "value";
 		paintPlay(s);
 		paintMute(s);
 	}
@@ -147,10 +175,17 @@ function place() {
 	placedCount = strips.length;
 	var n = Math.max(strips.length, 1);
 	var w = Math.min(MAX_STRIP_W, (AREA_W - (n - 1) * STRIP_GAP) / n);
+	var rw = Math.round(w);
+	var bw = rw - FADER_W - FADER_GAP;
 	var x0 = AREA_X + (AREA_W - (n * w + (n - 1) * STRIP_GAP)) / 2;
+	var buttons = ["name_", "play_", "stop_", "mute_"];
 	for (var s = 0; s < strips.length; s++) {
 		var x = Math.round(x0 + s * (w + STRIP_GAP));
-		for (var part in ROWS) outlet(0, "place", part + s, x, ROWS[part][0], Math.round(w), ROWS[part][1]);
+		for (var p = 0; p < buttons.length; p++) {
+			var part = buttons[p];
+			outlet(0, "place", part + s, x, ROWS[part][0], bw, ROWS[part][1]);
+		}
+		outlet(0, "place", "vol_" + s, x + bw + FADER_GAP, ROWS.vol_[0], FADER_W, ROWS.vol_[1]);
 	}
 }
 
@@ -226,6 +261,16 @@ function stop(i) {
 	refresh();
 	if (!strips[i]) return;
 	for (var k = 0; k < strips[i].kids.length; k++) at(trackPath(strips[i].kids[k])).call("stop_all_clips");
+}
+// The window fader. Writes the return's volume only when it differs from the last value Live
+// confirmed, so the observer's echo does not write the same number back.
+function vol(i, v) {
+	if (!ready) return;
+	refresh();
+	if (!strips[i]) return;
+	v = +v;
+	if (strips[i].volume !== null && Math.abs(v - strips[i].volume) < 1e-4) return;
+	at(volPath(i)).set("value", v);
 }
 function mute(i) {
 	if (!ready) return;
