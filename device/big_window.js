@@ -25,7 +25,9 @@ function capture(patcher) {
 		var o = patcher.getnamed(NAMES[i]);
 		if (!o) throw new Error("no object named " + NAMES[i]);
 		var r = o.getboxattr("presentation_rect");
-		var f = o.maxclass === "panel" ? null : o.getattr("fontsize"); // panels have no text
+		// Panels and sliders have no text to scale. getattr on a slider can throw and disable
+		// resizing for the whole window.
+		var f = (o.maxclass === "panel" || o.maxclass === "live.slider") ? null : o.getattr("fontsize");
 		var rect = placed[NAMES[i]] || [r[0], r[1], r[2], r[3]];
 		result[NAMES[i]] = { obj: o, rect: rect, font: f instanceof Array ? f[0] : f };
 	}

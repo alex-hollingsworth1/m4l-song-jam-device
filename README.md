@@ -76,17 +76,18 @@ Name any scene `SONG: <title>`, and the device and large window show the title. 
 - **Resizing:** drag the window's edge and the contents scale to fit, including text size. Live fixes the device strip's height, so only the large window resizes.
 
 ## Mixer
-The lower half of the main window has one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). PLAY and STOP act on the audio tracks with the same name, ignoring case, and M mutes the return. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window.
+The lower half of the main window has one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). The name sits on the PLAY, STOP, and M buttons. A fader beside them sets that return's volume in Live, in a darker yellow than the mute button. PLAY and STOP act on the audio tracks with the same name, ignoring case, and M mutes the return. Volume and mute are separate. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window. The faders are in the window, so they are not MIDI-mappable.
 
 | Button | What it does |
 |---|---|
 | **PLAY** (triangle) | Launches the matching audio track's clip from the current section's scene, at the next bar line. Empty slots are skipped. Green while it's playing |
 | **STOP** (square) | Stops the matching audio track's clips |
 | **M** | Mutes the return track. Yellow while playing, grey while muted |
+| **Fader** | Sets the return track's volume. Darker yellow than M. Follows the fader in Live, including automation |
 | **UNMUTE ALL** | Unmutes every return track in the mixer. Also in the device view, under the switches, where it can be MIDI-mapped |
 
 - **MIDI mapping mutes:** the device view has an on/off switch per return track, named after it, beside the main controls. Map these with Cmd+M, because Live can't map controls in a separate window. Yellow means the return is playing and grey means muted, like Live's track activators. One press of a note or button flips it, and the switches stay in sync with the window's M buttons and work with the window closed. Each mapping follows a position, not a return track, so if you add, remove or reorder returns, check your mappings.
-- **Layout:** the strips share the mixer's width, up to a maximum strip width, centred. The window's size never changes by itself; it scales when you resize it. Reopening it refreshes track names.
+- **Layout:** the strips share the mixer's width, up to a maximum strip width, centred. Each strip's buttons take the width left of a 26px fader. The window's size never changes by itself; it scales when you resize it. Reopening it refreshes track names.
 - **Unmatched returns:** the mixer's status line lists returns with no audio track of the same name. Their PLAY and STOP do nothing.
 - **Mid-section changes:** use the return mutes. PLAY starts clips from their beginning, so a track started mid-section can be out of phase until the next scene launch.
 - **STOP is temporary:** the next scene launch brings the track's clips back. The docs don't say whether STOP waits for Global Quantization, so it may cut immediately.
@@ -118,7 +119,7 @@ Use a copy of the set, with a click on or audible clips, and the Max Console ope
 9. **Set changes.** Insert a scene (status must show `SCENES CHANGED`), undo, then RESCAN. Also load a different set and reopen this one.
 10. **Mapping.** Test your actual pedal: one action per press, including holding it down.
 11. **Lamps and window.** Confirm the lamp colours match the clips, that blinking works, and that the window stays on top and clicks work. Resize it small, large, tall and wide, including during playback, and confirm buttons still click and a transition still lands on time. Close and reopen it mid-song and confirm it shows current values and the transition still lands on time.
-12. **Mixer.** Open the window and confirm one strip per return, each paired with its audio track, centred names and the icons. Try 1, 3 and 12 returns: strips stay centred and nothing overlaps the router. Confirm the two rounded panels sit behind the controls and don't block clicks. During playback, try a return mute, then STOP (note whether it waits for the bar line), then PLAY (listen for whether it's in time). Confirm a scene launch brings a stopped track back, and that a transition still lands on time with the window open.
+12. **Mixer.** Open the window and confirm one strip per return, each paired with its audio track, names centred on the buttons, and the icons. Try 1, 3 and 12 returns: strips stay centred and nothing overlaps the router. Move a fader and confirm the return's volume in Live moves with it, and that moving the Live fader moves the window one. Confirm the two rounded panels sit behind the controls and don't block clicks. During playback, try a return mute, then STOP (note whether it waits for the bar line), then PLAY (listen for whether it's in time). Confirm a scene launch brings a stopped track back, and that a transition still lands on time with the window open.
 13. **Full run.** Play the whole song at gig tempo with your audio interface and any other devices running, using LOOP on at least three sections. Then save the set, reopen it, and run it again.
 
 ## Limitations
