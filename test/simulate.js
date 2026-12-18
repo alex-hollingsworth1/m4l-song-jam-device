@@ -427,9 +427,9 @@ test('Title: comes from the tagged scene, without the tag', () => {
   const L = makeLive(TITLED); assert.strictEqual(L.out[6], 'SUPERFLY'); assert.strictEqual(L.ctx.S.armed, true);
   assert.strictEqual(makeLive({ names: { 2: 'song:  Other Song ' } }).out[6], 'Other Song');
 });
-test('Title: a long title is cut so it stays clear of the group buttons', () => {
-  const L = makeLive({ names: { 2: 'SONG: ' + 'W'.repeat(20) } });
-  assert.strictEqual(L.out[6], 'WWWWWWWWWWWW\u2026');
+test('Title: a long title is cut to the title box', () => {
+  const L = makeLive({ names: { 2: 'SONG: ' + 'W'.repeat(30) } });
+  assert.strictEqual(L.out[6], 'W'.repeat(24) + '\u2026');
 });
 test('Title: a scene that merely starts with SONG is not a title', () => {
   assert.strictEqual(makeLive({ names: { 2: 'SONGBIRD' } }).out[6], '--');
@@ -852,12 +852,13 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.deepStrictEqual(byId('mute_0').presentation_rect, [32, 532, 42, 56]);
   assert.deepStrictEqual(byId('name_0').presentation_rect, [32, 498, 71, 30]);
   assert.strictEqual(byId('title').fontsize, 40);
-  assert.deepStrictEqual(byId('title').presentation_rect, [32, 18, 504, 50]);
+  assert.deepStrictEqual(byId('title').presentation_rect, [32, 18, 936, 50]);
   assert.strictEqual(byId('g_drums').text, 'DRUMS');
-  assert.deepStrictEqual(byId('g_drums').presentation_rect, [548, 24, 99, 38]);
-  assert.deepStrictEqual(byId('g_bass').presentation_rect, [655, 24, 99, 38]);
-  assert.deepStrictEqual(byId('g_mus').presentation_rect, [762, 24, 99, 38]);
-  assert.deepStrictEqual(byId('g_vox').presentation_rect, [869, 24, 99, 38]);
+  assert.strictEqual(byId('g_drums').fontsize, 16);
+  assert.deepStrictEqual(byId('g_drums').presentation_rect, [720, 78, 118, 42]);
+  assert.deepStrictEqual(byId('g_bass').presentation_rect, [850, 78, 118, 42]);
+  assert.deepStrictEqual(byId('g_mus').presentation_rect, [720, 128, 118, 42]);
+  assert.deepStrictEqual(byId('g_vox').presentation_rect, [850, 128, 118, 42]);
   assert.strictEqual(byId('m_g_drums').text, 'group drums');
   assert.strictEqual(byId('m_g_vox').text, 'group vox');
   assert.ok(byId('win_js').text.includes(' g_drums'));
@@ -873,9 +874,9 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.deepStrictEqual(byId('card_mixer').bgcolor, [0.11, 0.11, 0.12, 1]);
   assert.deepStrictEqual(byId('card_mixer').bgfillcolor_color, [0.11, 0.11, 0.12, 1]);
   assert.strictEqual(byId('prev').text, 'REPEAT');
-  assert.deepStrictEqual(byId('song').presentation_rect, [32, 78, 462, 92]);
+  assert.deepStrictEqual(byId('song').presentation_rect, [32, 78, 332, 92]);
   assert.strictEqual(byId('song').fontsize, 40);
-  assert.deepStrictEqual(byId('jam').presentation_rect, [506, 78, 462, 92]);
+  assert.deepStrictEqual(byId('jam').presentation_rect, [376, 78, 332, 92]);
   assert.strictEqual(byId('jam').fontsize, 40);
   assert.strictEqual(byId('mix_head'), undefined);
   assert.deepStrictEqual(byId('status').presentation_rect, [32, 474, 780, 20]);

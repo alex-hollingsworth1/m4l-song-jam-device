@@ -178,9 +178,9 @@ function titleFrom(name) {
 	if (c.substring(0, TITLE_TAG.length).toUpperCase() !== TITLE_TAG.toUpperCase()) return null;
 	return cleanName(c.substring(TITLE_TAG.length));
 }
-// The title is a comment, so it does not clip. 504px at 40pt is the title box. Widths are the
-// 12pt guesses from mixer.js, scaled up, so a long title stops before the group buttons.
-var TITLE_W = 504, TITLE_PT = 40;
+// The title is a comment, so it does not clip. 936px at 40pt is the title box, the full
+// card width above SONG and LOOP. Widths are the 12pt guesses from mixer.js, scaled up.
+var TITLE_W = 936, TITLE_PT = 40;
 function titleGlyph(cp) {
 	var w = 10;
 	if (cp === 0x20) w = 4;

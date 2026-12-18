@@ -280,11 +280,12 @@ def big_view():
     # ---- router card ----
     card("card_router", [12, 10, 976, 446], 20)
     card("card_mixer", [12, 466, 976, 258], 70, MIXER_BG)
-    # The title stops short of the group mutes in the top-right.
-    text("title", "--", [32, 18, 504, 50], 195, 40.0, WHITE)
+    # Title spans the card. The group mutes sit beside LOOP, below this line.
+    text("title", "--", [32, 18, 936, 50], 195, 40.0, WHITE)
     wire("in_6", "title")
-    big_button("song", "SONG", [32, 78, 462, 92], 10, 40.0, "reqsong")
-    big_button("jam", "LOOP", [506, 78, 462, 92], 100, 40.0, "reqjam")
+    # SONG and LOOP leave the right side for the 2x2 group mutes, which share their height.
+    big_button("song", "SONG", [32, 78, 332, 92], 10, 40.0, "reqsong")
+    big_button("jam", "LOOP", [376, 78, 332, 92], 100, 40.0, "reqjam")
     obj("route", "route song jam", 3, 3, 110, 95)
     wire("in_5", "route")
     wire("route", "song", 0)
@@ -338,11 +339,17 @@ def big_view():
         mixer_names += [f"name_{i}", f"mute_{i}", f"vol_{i}"]
     big_button("unmute_all", "UNMUTE ALL", [828, 471, 140, 24], 2700, 11.0, "unmuteall", 500)
     mixer_names.append("unmute_all")
-    # Group mutes sit in the title row. They send to mixer.js, same as M.
-    groups = [("g_drums", "DRUMS", "group drums"), ("g_bass", "BASS", "group bass"),
-              ("g_mus", "MUS", "group mus"), ("g_vox", "VOX", "group vox")]
-    for i, (box_id, label, message) in enumerate(groups):
-        big_button(box_id, label, [548 + i * 107, 24, 99, 38], 2000 + i * 80, 12.0, message, 40)
+    # Group mutes: a 2x2 to the right of LOOP, top aligned with SONG and LOOP.
+    # DRUMS BASS
+    # MUS   VOX
+    groups = [
+        ("g_drums", "DRUMS", "group drums", [720, 78, 118, 42]),
+        ("g_bass", "BASS", "group bass", [850, 78, 118, 42]),
+        ("g_mus", "MUS", "group mus", [720, 128, 118, 42]),
+        ("g_vox", "VOX", "group vox", [850, 128, 118, 42]),
+    ]
+    for i, (box_id, label, message, rect) in enumerate(groups):
+        big_button(box_id, label, rect, 2000 + i * 80, 16.0, message, 40)
         mixer_names.append(box_id)
 
     scaling(WINDOW_W, WINDOW_H, router_names + mixer_names, 400)
