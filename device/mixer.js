@@ -121,11 +121,47 @@ function buttonWidth(n) {
 	var w = Math.min(MAX_STRIP_W, (AREA_W - (n - 1) * STRIP_GAP) / n);
 	return Math.round(w) - FADER_W - FADER_GAP;
 }
-// 12pt capitals are about 8px. A name wider than its box draws into the next strip.
+// Approximate advance, in px, of one code point at 12pt. The name box does not clip, so a
+// narrow guess lets a wide letter or a full-width character draw into the next strip.
+function glyphWidth(cp) {
+	if (cp === 0x20) return 4;
+	if (cp === 0x4D || cp === 0x57 || cp === 0x6D || cp === 0x77) return 11;
+	if (cp >= 0x1100 && (cp <= 0x115F || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) ||
+		(cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE10 && cp <= 0xFE19) || (cp >= 0xFE30 && cp <= 0xFE6F) ||
+		(cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) || cp >= 0x10000)) return 12;
+	if (cp < 0x80) return 8;
+	return 10;
+}
+function nextChar(name, i) {
+	var hi = name.charCodeAt(i);
+	if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < name.length) {
+		var lo = name.charCodeAt(i + 1);
+		if (lo >= 0xDC00 && lo <= 0xDFFF) return { cp: (hi - 0xD800) * 0x400 + (lo - 0xDC00) + 0x10000, n: 2 };
+	}
+	return { cp: hi, n: 1 };
+}
+function textWidth(name) {
+	var w = 0;
+	for (var i = 0; i < name.length; ) {
+		var ch = nextChar(name, i);
+		w += glyphWidth(ch.cp);
+		i += ch.n;
+	}
+	return w;
+}
+// Keeps the label inside the name box. Cuts on a whole character, and leaves room for the ellipsis.
 function fitName(name, width) {
-	var max = Math.max(1, Math.floor(width / 8));
-	if (name.length <= max) return name;
-	return name.substring(0, max - 1) + "\u2026";
+	if (textWidth(name) <= width) return name;
+	var budget = width - 10, out = "", used = 0;
+	for (var i = 0; i < name.length; ) {
+		var ch = nextChar(name, i);
+		var w = glyphWidth(ch.cp);
+		if (used + w > budget) break;
+		out += name.substring(i, i + ch.n);
+		used += w;
+		i += ch.n;
+	}
+	return out + "\u2026";
 }
 
 // The set's track and return lists, compared to see whether a rebuild is needed.

@@ -522,10 +522,19 @@ test('Mixer: one strip per return, named without its own send letter, spares hid
   const X = makeMixer([{ name: 'X-RAY' }], []); X.ctx.opened(); assert.deepStrictEqual(X.obj('name_0').msgs.set, ['X-RAY']);
 });
 test('Mixer: a 12-strip name is cut to its box, and a wider strip keeps it', () => {
-  const long = Array.from({ length: 12 }, () => ({ name: 'A - DRUM AND BASS' }));
-  const M = makeMixer(long, []); M.ctx.opened();
-  assert.strictEqual(M.obj('name_0').msgs.set[0], 'DRUM\u2026');
+  const dozen = names => makeMixer(Array.from({ length: 12 }, () => ({ name: 'A - ' + names })), []);
+  const M = dozen('DRUM AND BASS'); M.ctx.opened();
+  assert.strictEqual(M.obj('name_0').msgs.set[0], 'DRU\u2026');
   assert.strictEqual(M.devObj('dmute_0').msgs.text[0], 'DRUM AND BASS');
+  const narrow = dozen('IIIII'); narrow.ctx.opened();
+  assert.strictEqual(narrow.obj('name_0').msgs.set[0], 'IIIII');
+  const wide = dozen('MMMMM'); wide.ctx.opened();
+  assert.strictEqual(wide.obj('name_0').msgs.set[0], 'MM\u2026');
+  const mark = '\uD83C\uDFB5';
+  const emoji = dozen('ABC' + mark + 'DEF'); emoji.ctx.opened();
+  assert.strictEqual(emoji.obj('name_0').msgs.set[0], 'ABC\u2026');
+  const full = dozen('\uFF37\uFF37\uFF37\uFF37'); full.ctx.opened();
+  assert.strictEqual(full.obj('name_0').msgs.set[0], '\uFF37\uFF37\u2026');
   const W = makeMixer([{ name: 'A - DRUM AND BASS' }, { name: 'B - SNARE' }], []); W.ctx.opened();
   assert.strictEqual(W.obj('name_0').msgs.set[0], 'DRUM AND BASS');
 });
