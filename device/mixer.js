@@ -16,6 +16,7 @@ var FADER_W = 26, FADER_GAP = 4;
 var ROWS = { name_: [498, 30], play_: [532, 56], stop_: [594, 56], mute_: [656, 56], vol_: [532, 180] };
 var placedCount = -1;
 var ICON_PLAYING = [0.36, 0.82, 0.62, 1]; // Live's transport play green
+var COLOR_PLAY = [0.14, 0.3, 0.24, 1]; // dim green behind that icon while the strip is playing
 var COLOR_ACTIVE = [1.0, 0.85, 0.0, 1]; // yellow = playing (unmuted), like Live's track activator
 var COLOR_OFF = [0.17, 0.17, 0.17, 1];
 var TEXT_ON = [0, 0, 0, 1];
@@ -53,7 +54,7 @@ function paint(o, color, text) {
 	o.message("activetextcolor", text[0], text[1], text[2], text[3]);
 }
 function paintPlay(i) {
-	paint(box("play_" + i), COLOR_OFF, strips[i].playing ? ICON_PLAYING : TEXT_OFF);
+	paint(box("play_" + i), strips[i].playing ? COLOR_PLAY : COLOR_OFF, strips[i].playing ? ICON_PLAYING : TEXT_OFF);
 }
 function paintMute(i) {
 	var muted = strips[i].muted;
@@ -114,6 +115,18 @@ function returnName(r) {
 	var short = name.replace(letter, "");
 	return short || name;
 }
+// Button width for the strips currently shown. Same figures as place().
+function buttonWidth(n) {
+	n = Math.max(n, 1);
+	var w = Math.min(MAX_STRIP_W, (AREA_W - (n - 1) * STRIP_GAP) / n);
+	return Math.round(w) - FADER_W - FADER_GAP;
+}
+// 12pt capitals are about 8px. A name wider than its box draws into the next strip.
+function fitName(name, width) {
+	var max = Math.max(1, Math.floor(width / 8));
+	if (name.length <= max) return name;
+	return name.substring(0, max - 1) + "\u2026";
+}
 
 // The set's track and return lists, compared to see whether a rebuild is needed.
 function setIds() {
@@ -143,6 +156,7 @@ function build() {
 			playing: false, volume: null, sent: null, watcher: null, volWatcher: null });
 	}
 	trackIds = setIds();
+	var nameWidth = buttonWidth(strips.length);
 	var unmatched = [];
 	for (var s = 0; s < MAX_STRIPS; s++) {
 		var used = s < strips.length;
@@ -151,7 +165,7 @@ function build() {
 		var dev = deviceButton(s);
 		if (dev) dev.hidden = used ? 0 : 1;
 		if (!used) continue;
-		box("name_" + s).message("set", strips[s].name);
+		box("name_" + s).message("set", fitName(strips[s].name, nameWidth));
 		if (dev) {
 			dev.message("text", strips[s].name);
 			dev.message("texton", strips[s].name);
@@ -179,8 +193,7 @@ function place() {
 	placedCount = strips.length;
 	var n = Math.max(strips.length, 1);
 	var w = Math.min(MAX_STRIP_W, (AREA_W - (n - 1) * STRIP_GAP) / n);
-	var rw = Math.round(w);
-	var bw = rw - FADER_W - FADER_GAP;
+	var bw = buttonWidth(strips.length);
 	var x0 = AREA_X + (AREA_W - (n * w + (n - 1) * STRIP_GAP)) / 2;
 	var buttons = ["name_", "play_", "stop_", "mute_"];
 	for (var s = 0; s < strips.length; s++) {
