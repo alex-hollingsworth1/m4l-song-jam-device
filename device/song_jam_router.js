@@ -557,12 +557,15 @@ function requestedMode() {
 	}
 	return want === S.mode ? "" : want;
 }
+// Off fill is about 0.24, and the off word is above #8A8A8A, so an unlit lamp still reads
+// on the card. Lit colour and the 250ms blink are unchanged.
+var LAMP_OFF = 0x3D3D3D, LAMP_OFF_TEXT = 0xC8C8C8;
 function renderLamp(name, want) {
 	var blinkOn = Math.floor(Date.now() / BLINK_MS) % 2 === 0;
 	var lit = S.mode === name || (want === name && blinkOn);
 	var c = palette[name];
-	sendColor(name, "activebgcolor", lit ? c : 0x2B2B2B);
-	sendColor(name, "activetextcolor", lit ? textFor(c) : 0x8A8A8A);
+	sendColor(name, "activebgcolor", lit ? c : LAMP_OFF);
+	sendColor(name, "activetextcolor", lit ? textFor(c) : LAMP_OFF_TEXT);
 }
 
 // ---- display ----

@@ -198,11 +198,12 @@ test('Re-init after a device save does not fire anything', () => {
   const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(4); L.ctx.init(); L.adv(2);
   assert.deepStrictEqual(seq(L), [14]);
 });
-const GREEN = '18,171,52,255', PINK = '224,64,192,255', DARK = '43,43,43,255';
+const GREEN = '18,171,52,255', PINK = '224,64,192,255', DARK = '61,61,61,255', OFF_TEXT = '200,200,200,255';
 test('Lamps use the scene colours, not clip colours', () => {
   const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1);
   assert.strictEqual(L.lamp.song.activebgcolor, GREEN);
   assert.strictEqual(L.lamp.jam.activebgcolor, DARK);
+  assert.strictEqual(L.lamp.jam.activetextcolor, OFF_TEXT);
   assert.strictEqual(L.lamp.jam.activebgoncolor, PINK);
 });
 test('Clicked JAM blinks while pending, then is solid and SONG goes dark', () => {
@@ -377,10 +378,16 @@ function makeWindow(size, opts = {}) {
   add('song', [20, 20, 335, 110], 44); add('jam', [365, 20, 335, 110], 44);
   for (const [i, n] of ['cancel', 'prev', 'next'].entries()) add(n, [20 + i * 230, 375, 220, 50], 20);
   for (const n of ['title', 'cap_0', 'val_0', 'cap_2', 'val_2', 'cap_3', 'val_3', 'val_4']) add(n, [130, 145, 570, 60], 46);
+  const names = ['title', 'song', 'jam', 'cancel', 'prev', 'next', 'cap_0', 'val_0', 'cap_2', 'val_2', 'cap_3', 'val_3', 'val_4'];
+  if (opts.slider) {
+    names.push('vol_0');
+    add('vol_0', [77, 532, 26, 180], 12);
+    objs.vol_0.maxclass = 'live.slider';
+  }
   if (opts.missing) delete objs[opts.missing];
   const logs = [];
   const wind = { visible: opts.visible !== false, size };
-  const ctx = vm.createContext({ jsarguments: ['big_window.js', 720, 505, 'title', 'song', 'jam', 'cancel', 'prev', 'next', 'cap_0', 'val_0', 'cap_2', 'val_2', 'cap_3', 'val_3', 'val_4'], Math, Error, Array: Array, post: s => logs.push(s),
+  const ctx = vm.createContext({ jsarguments: ['big_window.js', 720, 505, ...names], Math, Error, Array: Array, post: s => logs.push(s),
     patcher: { wind, getnamed: n => objs[n] || null } });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../device/big_window.js'), 'utf8'), ctx);
   return { ctx, objs, wind, logs };
@@ -401,6 +408,12 @@ test('Window: text has a minimum size', () => {
 test('Window: no work when the size is unchanged or the window is hidden', () => {
   const W = makeWindow([900, 500]); W.ctx.poll(); W.ctx.poll(); assert.strictEqual(W.objs.song.rectCalls, 1);
   W.wind.visible = false; W.wind.size = [800, 500]; W.ctx.poll(); assert.strictEqual(W.objs.song.rectCalls, 1);
+});
+test('Window: a slider scales its rect and is not given a font', () => {
+  const W = makeWindow([1440, 1010], { slider: true }); W.ctx.poll();
+  assert.deepStrictEqual(W.objs.vol_0.rect, [154, 1064, 52, 360]);
+  assert.strictEqual(W.objs.vol_0.font, 12);
+  assert.strictEqual(W.logs.length, 0);
 });
 test('Window: a failure disables resizing once, without throwing', () => {
   const W = makeWindow([900, 500], { missing: 'val_4' }); W.ctx.poll(); W.ctx.poll();
@@ -454,6 +467,7 @@ function makeMixer(returns, tracks, opts = {}) {
   const devObj = n => devObjs[n] || (devObjs[n] = mk());
   const watchers = [];
   const tr = /^live_set tracks (\d+)$/, rt = /^live_set return_tracks (\d+)$/, slot = /^live_set tracks (\d+) clip_slots (\d+)$/;
+  const vol = /^live_set return_tracks (\d+) mixer_device volume$/;
   const ids = (list, base) => list.flatMap((t, i) => ['id', t.id || base + i]);
   class LiveAPI {
     constructor(cb, p) { this.cb = cb; this.goto(p); }
@@ -466,14 +480,29 @@ function makeMixer(returns, tracks, opts = {}) {
       let m;
       if (this.path === 'live_set') return n === 'tracks' ? ids(tracks, 100) : ids(returns, 500);
       if ((m = slot.exec(this.path))) return [(tracks[+m[1]].clips || []).includes(+m[2]) ? 1 : 0];
+      if ((m = vol.exec(this.path))) {
+        const r = returns[+m[1]];
+        if (n === 'value') return [r.volume == null ? 0.85 : r.volume];
+        if (n === 'min') return [0];
+        if (n === 'max') return [1];
+        throw new Error('get ' + n);
+      }
       if ((m = rt.exec(this.path))) { if (n === 'mute') return [returns[+m[1]].mute ? 1 : 0]; throw new Error('get ' + n); }
       const t = tracks[+tr.exec(this.path)[1]];
       if (n === 'is_foldable') return [t.group ? 1 : 0];
       if (n === 'playing_slot_index') return [t.playing ? 0 : -1];
       throw new Error('get ' + n);
     }
-    set(n, v) { const i = +rt.exec(this.path)[1]; returns[i].mute = v; log.push(['mute', i, v]);
-      watchers.filter(w => w._p === 'mute' && w.path === this.path).forEach(w => w.cb(['mute', v])); }
+    set(n, v) {
+      let m;
+      if ((m = vol.exec(this.path))) {
+        returns[+m[1]].volume = v; log.push(['value', +m[1], v]);
+        if (!opts.holdVolume) watchers.filter(w => w._p === 'value' && w.path === this.path).forEach(w => w.cb(['value', v]));
+        return;
+      }
+      const i = +rt.exec(this.path)[1]; returns[i].mute = v; log.push(['mute', i, v]);
+      watchers.filter(w => w._p === 'mute' && w.path === this.path).forEach(w => w.cb(['mute', v]));
+    }
     call(f) { log.push([f, this.path]); }
   }
   const sent = [];
@@ -492,11 +521,28 @@ test('Mixer: one strip per return, named without its own send letter, spares hid
   assert.strictEqual(M.obj('play_2').hidden, 0); assert.strictEqual(M.obj('play_3').hidden, 1);
   const X = makeMixer([{ name: 'X-RAY' }], []); X.ctx.opened(); assert.deepStrictEqual(X.obj('name_0').msgs.set, ['X-RAY']);
 });
+test('Mixer: a 12-strip name is cut to its box, and a wider strip keeps it', () => {
+  const dozen = names => makeMixer(Array.from({ length: 12 }, () => ({ name: 'A - ' + names })), []);
+  const M = dozen('DRUM AND BASS'); M.ctx.opened();
+  assert.strictEqual(M.obj('name_0').msgs.set[0], 'DRU\u2026');
+  assert.strictEqual(M.devObj('dmute_0').msgs.text[0], 'DRUM AND BASS');
+  const narrow = dozen('IIIII'); narrow.ctx.opened();
+  assert.strictEqual(narrow.obj('name_0').msgs.set[0], 'IIIII');
+  const wide = dozen('MMMMM'); wide.ctx.opened();
+  assert.strictEqual(wide.obj('name_0').msgs.set[0], 'MM\u2026');
+  const mark = '\uD83C\uDFB5';
+  const emoji = dozen('ABC' + mark + 'DEF'); emoji.ctx.opened();
+  assert.strictEqual(emoji.obj('name_0').msgs.set[0], 'ABC\u2026');
+  const full = dozen('\uFF37\uFF37\uFF37\uFF37'); full.ctx.opened();
+  assert.strictEqual(full.obj('name_0').msgs.set[0], '\uFF37\uFF37\u2026');
+  const W = makeMixer([{ name: 'A - DRUM AND BASS' }, { name: 'B - SNARE' }], []); W.ctx.opened();
+  assert.strictEqual(W.obj('name_0').msgs.set[0], 'DRUM AND BASS');
+});
 test('Mixer: says which returns have no audio track of the same name', () => {
   const M = MIX(); M.ctx.opened(); assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX');
 });
 test('Mixer: does nothing to Live before the device has loaded', () => {
-  const M = MIX(); M.ctx.scene(4); M.ctx.play(0); M.ctx.stop(0); M.ctx.mute(0); M.ctx.unmuteall(); M.ctx.poll();
+  const M = MIX(); M.ctx.scene(4); M.ctx.play(0); M.ctx.stop(0); M.ctx.mute(0); M.ctx.vol(0, 0.4); M.ctx.unmuteall(); M.ctx.poll();
   assert.deepStrictEqual(M.log, []); assert.strictEqual(M.watchers.length, 0);
 });
 test('Mixer: PLAY fires matching audio tracks (any case) in the current scene, skipping empty slots and groups', () => {
@@ -523,7 +569,10 @@ test('Mixer: UNMUTE ALL unmutes only muted returns', () => {
 });
 test('Mixer: PLAY lamp follows playing tracks, and polling stops when the window is closed', () => {
   const M = MIX(); M.ctx.opened(); M.tracks[2].playing = 1;
-  for (let i = 0; i < 3; i++) M.ctx.poll(); assert.strictEqual(M.obj('play_0').msgs.activetextcolor.join(), '0.36,0.82,0.62,1');
+  for (let i = 0; i < 3; i++) M.ctx.poll();
+  assert.strictEqual(M.obj('play_0').msgs.activetextcolor.join(), '0.36,0.82,0.62,1');
+  assert.strictEqual(M.obj('play_0').msgs.activebgcolor.join(), '0.14,0.3,0.24,1');
+  assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
   const C = MIX(); C.ctx.opened(); C.tracks[2].playing = 1; C.ctx.patcher.wind.visible = false; for (let i = 0; i < 3; i++) C.ctx.poll();
   assert.strictEqual(C.obj('play_0').msgs.activetextcolor.join(), '0.6,0.6,0.6,1');
 });
@@ -539,13 +588,61 @@ test('Router: sends the current scene to the mixer, once per change', () => {
 const RN = n => Array.from({ length: n }, (_, i) => ({ name: 'R' + i }));
 const placed = (M, part) => M.sent.filter(a => a[1] === 'place' && a[2].startsWith(part)).map(a => a.slice(3));
 test('Mixer layout: strips share the card width, centred, and the window is never resized', () => {
-  const M = makeMixer(RN(12), []); M.ctx.opened(); const p = placed(M, 'play_');
-  assert.strictEqual(p.length, 12); assert.strictEqual(p[0][0], 32); assert.ok(Math.abs(p[11][0] + p[11][2] - 968) <= 1);
+  const M = makeMixer(RN(12), []); M.ctx.opened();
+  const plays = placed(M, 'play_'), vols = placed(M, 'vol_'), names = placed(M, 'name_');
+  assert.strictEqual(plays.length, 12); assert.strictEqual(plays[0][0], 32); assert.strictEqual(plays[0][2], 41);
+  assert.deepStrictEqual(names[0], [32, 498, 41, 30]);
+  assert.deepStrictEqual(vols[0], [77, 532, 26, 180]);
+  assert.ok(Math.abs(vols[11][0] + vols[11][2] - 968) <= 1);
   assert.deepStrictEqual(Array.from(M.ctx.patcher.wind.size), [1000, 736]);
 });
+test('Mixer layout: eight returns match the fader column in the mockup', () => {
+  const M = makeMixer(RN(8), []); M.ctx.opened();
+  assert.deepStrictEqual(placed(M, 'play_')[0], [32, 532, 80, 56]);
+  assert.deepStrictEqual(placed(M, 'name_')[0], [32, 498, 80, 30]);
+  assert.deepStrictEqual(placed(M, 'vol_')[0], [116, 532, 26, 180]);
+  assert.strictEqual(placed(M, 'vol_')[7][0] + placed(M, 'vol_')[7][2], 968);
+});
 test('Mixer layout: few returns get capped-width strips in the middle', () => {
-  const M = makeMixer(RN(2), []); M.ctx.opened(); const p = placed(M, 'mute_');
-  assert.deepStrictEqual(p, [[346, 656, 150, 56], [504, 656, 150, 56]]);
+  const M = makeMixer(RN(2), []); M.ctx.opened();
+  assert.deepStrictEqual(placed(M, 'mute_'), [[346, 656, 120, 56], [504, 656, 120, 56]]);
+  assert.deepStrictEqual(placed(M, 'name_'), [[346, 498, 120, 30], [504, 498, 120, 30]]);
+  assert.deepStrictEqual(placed(M, 'vol_'), [[470, 532, 26, 180], [628, 532, 26, 180]]);
+});
+test('Mixer: fader follows the return volume and writes it back once', () => {
+  const rets = RETS(); rets[0].volume = 0.85;
+  const M = makeMixer(rets, TRKS()); M.ctx.opened();
+  assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.85]);
+  assert.deepStrictEqual(M.obj('vol_0').msgs._parameter_range, [0, 1]);
+  assert.strictEqual(M.obj('vol_3').hidden, 1);
+  M.ctx.vol(0, 0.4);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'value'), [['value', 0, 0.4]]);
+  assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.4]);
+  const n = M.log.length;
+  M.ctx.vol(0, 0.4);
+  assert.strictEqual(M.log.length, n);
+  const w = M.watchers.find(w => w._p === 'value' && w.path.endsWith('return_tracks 0 mixer_device volume'));
+  w.cb(['value', 0.2]);
+  assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.2]);
+  assert.strictEqual(M.log.length, n);
+  M.ctx.vol(0, 0.4);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'value'), [['value', 0, 0.4], ['value', 0, 0.4]]);
+});
+test('Mixer: a move back to the last confirmed volume is still written', () => {
+  const rets = RETS(); rets[0].volume = 0.5;
+  const M = makeMixer(rets, TRKS(), { holdVolume: true }); M.ctx.opened();
+  M.ctx.vol(0, 0.7);
+  M.ctx.vol(0, 0.5);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'value'), [['value', 0, 0.7], ['value', 0, 0.5]]);
+});
+test('Mixer: after returns move, the fader writes the return now in that slot', () => {
+  const rets = RETS(); rets[0].volume = 0.85;
+  const M = makeMixer(rets, TRKS()); M.ctx.opened();
+  rets.unshift({ name: 'NEW', id: 999, volume: 0.5 });
+  M.watchers.filter(w => w._p === 'return_tracks').forEach(w => w.cb(['return_tracks']));
+  M.ctx.vol(0, 0.3);
+  assert.strictEqual(rets[0].volume, 0.3);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'value'), [['value', 0, 0.3]]);
 });
 test('Mixer layout: only re-placed when the number of returns changes', () => {
   const rets = RN(3); const M = makeMixer(rets, []); M.ctx.opened(); const n = M.sent.length; M.ctx.opened();
@@ -624,4 +721,54 @@ test('Lamp and repeat buttons are labelled LOOP and REPEAT on the window and the
   assert.strictEqual(byId('song').text, 'SONG');
   assert.strictEqual(byId('m_reqjam').text, 'reqjam');
   assert.strictEqual(byId('m_prev').text, 'prev');
+});
+test('Window faders, title, and lamps match the agreed layout', () => {
+  const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
+  const i = raw.indexOf('ptch');
+  const len = raw.readUInt32LE(i + 4);
+  const patcher = JSON.parse(raw.slice(i + 8, i + 8 + len).toString('utf8').replace(/\0+$/, '')).patcher;
+  const boxes = [];
+  const walk = p => { for (const b of p.boxes) { boxes.push(b.box); if (b.box.patcher) walk(b.box.patcher); } };
+  walk(patcher);
+  const byId = id => boxes.find(b => b.id === id);
+  const vol = byId('vol_0');
+  assert.strictEqual(vol.maxclass, 'live.slider');
+  assert.strictEqual(vol.orientation, 0);
+  assert.strictEqual(vol.parameter_enable, 1);
+  assert.strictEqual(vol.parameter_mappable, 0);
+  assert.strictEqual(vol.relative, 0);
+  assert.strictEqual(vol.saved_attribute_attributes.valueof.parameter_visibility, 2);
+  assert.strictEqual(vol.showname, 0);
+  assert.strictEqual(vol.shownumber, 0);
+  assert.deepStrictEqual(vol.slidercolor, [0.839, 0.69, 0, 1]);
+  assert.deepStrictEqual(vol.presentation_rect, [77, 532, 26, 180]);
+  assert.strictEqual(byId('m_vol_0').text, 'vol 0 $1');
+  assert.strictEqual(byId('vol_11').maxclass, 'live.slider');
+  assert.deepStrictEqual(byId('name_0').presentation_rect, [32, 498, 41, 30]);
+  assert.strictEqual(byId('play_0').presentation_rect[2], 41);
+  assert.strictEqual(byId('title').fontsize, 40);
+  assert.strictEqual(byId('val_0').fontsize, 44);
+  assert.strictEqual(byId('val_2').fontsize, 26);
+  assert.strictEqual(byId('val_3').fontsize, 28);
+  assert.strictEqual(byId('val_3').presentation_rect[3], 42);
+  assert.deepStrictEqual(byId('val_4').textcolor, [1, 0.67, 0.25, 1]);
+  assert.deepStrictEqual(byId('cap_0').textcolor, [0.78, 0.78, 0.78, 1]);
+  assert.strictEqual(byId('card_router').border, 1);
+  assert.deepStrictEqual(byId('card_router').bordercolor, [0.28, 0.28, 0.3, 1]);
+  assert.deepStrictEqual(byId('card_router').bgcolor, [0.135, 0.135, 0.145, 1]);
+  assert.deepStrictEqual(byId('card_mixer').bgcolor, [0.11, 0.11, 0.12, 1]);
+  assert.deepStrictEqual(byId('card_mixer').bgfillcolor_color, [0.11, 0.11, 0.12, 1]);
+  assert.strictEqual(byId('prev').text, 'REPEAT');
+  assert.deepStrictEqual(byId('song').presentation_rect, [32, 78, 462, 92]);
+  assert.strictEqual(byId('song').fontsize, 40);
+  assert.deepStrictEqual(byId('jam').presentation_rect, [506, 78, 462, 92]);
+  assert.strictEqual(byId('jam').fontsize, 40);
+  assert.strictEqual(byId('mix_head'), undefined);
+  assert.deepStrictEqual(byId('status').presentation_rect, [32, 474, 780, 20]);
+  const win = byId('win_js').text;
+  assert.ok(win.includes(' vol_0 '));
+  assert.ok(win.includes(' vol_11'));
+  assert.ok(!win.includes('mix_head'));
+  assert.deepStrictEqual(byId('b_song').presentation_rect, [6, 6, 47, 30]);
+  assert.deepStrictEqual(byId('b_jam').presentation_rect, [56, 6, 46, 30]);
 });
