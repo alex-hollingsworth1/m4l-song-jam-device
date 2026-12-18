@@ -164,6 +164,7 @@ def window_slider(box_id, rect, x, index):
         numoutlets=2,
         outlettype=["", "bang"],
         border=0,
+        bgcolor=[0.2, 0.2, 0.2, 1],
         parameter_enable=0,
         varname=box_id,
         patching_rect=[x, 600, FADER_W, 80],

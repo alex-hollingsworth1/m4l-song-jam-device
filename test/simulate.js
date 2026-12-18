@@ -862,6 +862,7 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.strictEqual(byId('vol_11').maxclass, 'jsui');
   const faderJs = fs.readFileSync(path.join(__dirname, '../device/fader.js'), 'utf8');
   assert.ok(faderJs.includes('0.45, 0.62, 0.78, 1'));
+  assert.ok(faderJs.includes('mgraphics.init()'));
   assert.ok(faderJs.includes('function ondblclick'));
   assert.strictEqual(byId('play_0'), undefined);
   assert.strictEqual(byId('stop_0'), undefined);

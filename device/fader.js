@@ -6,6 +6,11 @@ autowatch = 0;
 inlets = 1;
 outlets = 2;
 
+// Without init(), jsui keeps its default white sketch and paint() never shows.
+mgraphics.init();
+mgraphics.relative_coords = 0;
+mgraphics.autofill = 0;
+
 var vmin = 0, vmax = 1, value = 0;
 var FILL = [0.45, 0.62, 0.78, 1]; // steel blue
 var TRACK = [0.2, 0.2, 0.2, 1];
