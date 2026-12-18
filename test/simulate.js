@@ -496,7 +496,7 @@ function makeMixer(returns, tracks, opts = {}) {
       let m;
       if ((m = vol.exec(this.path))) {
         returns[+m[1]].volume = v; log.push(['value', +m[1], v]);
-        watchers.filter(w => w._p === 'value' && w.path === this.path).forEach(w => w.cb(['value', v]));
+        if (!opts.holdVolume) watchers.filter(w => w._p === 'value' && w.path === this.path).forEach(w => w.cb(['value', v]));
         return;
       }
       const i = +rt.exec(this.path)[1]; returns[i].mute = v; log.push(['mute', i, v]);
@@ -604,6 +604,13 @@ test('Mixer: fader follows the return volume and writes it back once', () => {
   w.cb(['value', 0.2]);
   assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.2]);
   assert.strictEqual(M.log.length, n);
+});
+test('Mixer: a move back to the last confirmed volume is still written', () => {
+  const rets = RETS(); rets[0].volume = 0.5;
+  const M = makeMixer(rets, TRKS(), { holdVolume: true }); M.ctx.opened();
+  M.ctx.vol(0, 0.7);
+  M.ctx.vol(0, 0.5);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'value'), [['value', 0, 0.7], ['value', 0, 0.5]]);
 });
 test('Mixer: after returns move, the fader writes the return now in that slot', () => {
   const rets = RETS(); rets[0].volume = 0.85;

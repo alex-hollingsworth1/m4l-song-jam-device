@@ -96,6 +96,7 @@ function showVolume(i) {
 	var min = +first(p.get("min"));
 	var max = +first(p.get("max"));
 	strips[i].volume = +first(at(volPath(i)).get("value"));
+	strips[i].sent = strips[i].volume;
 	var o = box("vol_" + i);
 	if (!o) return;
 	o.message("_parameter_range", min, max);
@@ -136,7 +137,7 @@ function build() {
 	for (r = 0; r < count; r++) {
 		var name = returnName(r);
 		strips.push({ name: name, kids: byName[name.toLowerCase()] || [], muted: false,
-			playing: false, volume: null, watcher: null, volWatcher: null });
+			playing: false, volume: null, sent: null, watcher: null, volWatcher: null });
 	}
 	trackIds = setIds();
 	var unmatched = [];
@@ -262,14 +263,17 @@ function stop(i) {
 	if (!strips[i]) return;
 	for (var k = 0; k < strips[i].kids.length; k++) at(trackPath(strips[i].kids[k])).call("stop_all_clips");
 }
-// The window fader. Writes the return's volume only when it differs from the last value Live
-// confirmed, so the observer's echo does not write the same number back.
+// The window fader. Skips a repeat of the value just sent, so the observer's echo does not
+// write it back. The skip is that sent value, not the last one Live has confirmed: a drag can
+// pass back through the confirmed value before the observer catches up.
 function vol(i, v) {
 	if (!ready) return;
 	refresh();
 	if (!strips[i]) return;
 	v = +v;
-	if (strips[i].volume !== null && Math.abs(v - strips[i].volume) < 1e-4) return;
+	var last = strips[i].sent !== null ? strips[i].sent : strips[i].volume;
+	if (last !== null && Math.abs(v - last) < 1e-4) return;
+	strips[i].sent = v;
 	at(volPath(i)).set("value", v);
 }
 function mute(i) {
