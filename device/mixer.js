@@ -51,7 +51,9 @@ function deviceButton(i) {
 	return parent ? parent.getnamed("dmute_" + i) : null;
 }
 
-function setStatus(text) { box("status").message("set", text); }
+// The status comment does not clip. 780px is its box, at the same 12pt as the strip names.
+var STATUS_W = 780;
+function setStatus(text) { box("status").message("set", fitName(String(text), STATUS_W)); }
 
 function paint(o, color, text) {
 	if (!o) return;
@@ -239,12 +241,13 @@ function build() {
 	place();
 }
 
-function findStrip(name) {
+function findStrips(name) {
 	var key = String(name).toLowerCase();
+	var found = [];
 	for (var i = 0; i < strips.length; i++) {
-		if (strips[i].name.toLowerCase() === key) return i;
+		if (strips[i].name.toLowerCase() === key) found.push(i);
 	}
-	return -1;
+	return found;
 }
 function groupById(id) {
 	for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i].id === id) return GROUPS[i];
@@ -253,9 +256,9 @@ function groupById(id) {
 function groupMembers(g) {
 	var found = [], missing = [];
 	for (var n = 0; n < g.names.length; n++) {
-		var i = findStrip(g.names[n]);
-		if (i < 0) missing.push(g.names[n]);
-		else found.push(i);
+		var hits = findStrips(g.names[n]);
+		if (!hits.length) missing.push(g.names[n]);
+		else for (var h = 0; h < hits.length; h++) found.push(hits[h]);
 	}
 	return { found: found, missing: missing };
 }

@@ -427,6 +427,10 @@ test('Title: comes from the tagged scene, without the tag', () => {
   const L = makeLive(TITLED); assert.strictEqual(L.out[6], 'SUPERFLY'); assert.strictEqual(L.ctx.S.armed, true);
   assert.strictEqual(makeLive({ names: { 2: 'song:  Other Song ' } }).out[6], 'Other Song');
 });
+test('Title: a long title is cut so it stays clear of the group buttons', () => {
+  const L = makeLive({ names: { 2: 'SONG: ' + 'W'.repeat(20) } });
+  assert.strictEqual(L.out[6], 'WWWWWWWWWWWW\u2026');
+});
 test('Title: a scene that merely starts with SONG is not a title', () => {
   assert.strictEqual(makeLive({ names: { 2: 'SONGBIRD' } }).out[6], '--');
 });
@@ -541,7 +545,7 @@ test('Mixer: a 12-strip name is cut to its box, and a wider strip keeps it', () 
 });
 test('Mixer: says which returns have no audio track of the same name', () => {
   const M = MIX(); M.ctx.opened();
-  assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX. No return named SNARE, PERC, CYMBALS, KEYS, SYNTHS, GTR, STRINGS + BRASS, FX, LV, BV');
+  assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX. No return named SNARE, PERC, CYMBALS, KEYS, SYNTHS, GTR, STRINGS + BRASS, FX, \u2026');
 });
 test('Mixer: a group mutes its open returns, and a second press opens them', () => {
   const rets = [
@@ -564,6 +568,15 @@ test('Mixer: a group mutes its open returns, and a second press opens them', () 
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(-1), [['mute', 4, 1]]);
   M.ctx.mute(6);
   assert.strictEqual(M.obj('g_mus').msgs.activebgcolor.join(), OFFC);
+});
+test('Mixer: a group mute includes every return of that name', () => {
+  const M = makeMixer([{ name: 'A - KICK', mute: 1 }, { name: 'B - KICK' }], []); M.ctx.opened();
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), YELLOW);
+  M.ctx.group('drums');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 1, 1]]);
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), OFFC);
+  M.ctx.group('drums');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(1), [['mute', 0, 0], ['mute', 1, 0]]);
 });
 test('Mixer: a group with no matching returns does nothing and says so', () => {
   const M = makeMixer([{ name: 'A - KICK' }], []); M.ctx.opened();

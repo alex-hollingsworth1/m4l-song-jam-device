@@ -178,6 +178,49 @@ function titleFrom(name) {
 	if (c.substring(0, TITLE_TAG.length).toUpperCase() !== TITLE_TAG.toUpperCase()) return null;
 	return cleanName(c.substring(TITLE_TAG.length));
 }
+// The title is a comment, so it does not clip. 504px at 40pt is the title box. Widths are the
+// 12pt guesses from mixer.js, scaled up, so a long title stops before the group buttons.
+var TITLE_W = 504, TITLE_PT = 40;
+function titleGlyph(cp) {
+	var w = 10;
+	if (cp === 0x20) w = 4;
+	else if (cp === 0x4D || cp === 0x57 || cp === 0x6D || cp === 0x77) w = 11;
+	else if (cp >= 0x1100 && (cp <= 0x115F || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) ||
+		(cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE10 && cp <= 0xFE19) || (cp >= 0xFE30 && cp <= 0xFE6F) ||
+		(cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) || cp >= 0x10000)) w = 12;
+	else if (cp < 0x80) w = 8;
+	return w * TITLE_PT / 12;
+}
+function titleWidth(text) {
+	var w = 0;
+	for (var i = 0; i < text.length; ) {
+		var hi = text.charCodeAt(i), n = 1, cp = hi;
+		if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < text.length) {
+			var lo = text.charCodeAt(i + 1);
+			if (lo >= 0xDC00 && lo <= 0xDFFF) { cp = (hi - 0xD800) * 0x400 + (lo - 0xDC00) + 0x10000; n = 2; }
+		}
+		w += titleGlyph(cp);
+		i += n;
+	}
+	return w;
+}
+function fitTitle(text) {
+	if (titleWidth(text) <= TITLE_W) return text;
+	var budget = TITLE_W - titleGlyph(0x2026), out = "", used = 0;
+	for (var i = 0; i < text.length; ) {
+		var hi = text.charCodeAt(i), n = 1, cp = hi;
+		if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < text.length) {
+			var lo = text.charCodeAt(i + 1);
+			if (lo >= 0xDC00 && lo <= 0xDFFF) { cp = (hi - 0xD800) * 0x400 + (lo - 0xDC00) + 0x10000; n = 2; }
+		}
+		var w = titleGlyph(cp);
+		if (used + w > budget) break;
+		out += text.substring(i, i + n);
+		used += w;
+		i += n;
+	}
+	return out + "\u2026";
+}
 // Splits a scene name into { key, bars, label }: a trailing [N] gives explicit bars.
 function parseSceneName(raw) {
 	var c = cleanName(raw), bars = 0;
@@ -592,7 +635,7 @@ function currentTitle() {
 	return k >= 0 && S.titles[k] ? S.titles[k].title : "";
 }
 function render(now) {
-	send(6, currentTitle() || "--");
+	send(6, fitTitle(currentTitle() || "--"));
 	if (lastScene !== S.cur) { lastScene = S.cur; outlet(7, "scene", S.cur); }
 	send(0, S.cur ? SECTIONS[S.sec].name : "--");
 	send(1, S.mode === "song" ? "SONG" : (S.mode === "jam" ? "LOOP" : "--"));
