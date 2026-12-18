@@ -1,7 +1,8 @@
 // Mixer: one strip per return track, found from the Live Set. The window shows the return's
-// name, an M mute, and a fader for that return's volume. Return "A - KICK" still pairs with
-// track "KICK": play() and stop() remain for when those buttons come back, and nothing in the
-// window calls them. A MIDI-mappable mute per return sits in the device view. Separate from
+// name, an M mute, and a fader for that return's volume. Four buttons in the title row mute
+// a named group of those returns together. Return "A - KICK" still pairs with track "KICK":
+// play() and stop() remain for when those buttons come back, and nothing in the window calls
+// them. A MIDI-mappable mute per return sits in the device view. Separate from
 // song_jam_router.js, from which it receives only the current scene number. ES5 only.
 
 autowatch = 0;
@@ -19,6 +20,13 @@ var COLOR_ACTIVE = [1.0, 0.85, 0.0, 1]; // yellow = playing (unmuted), like Live
 var COLOR_OFF = [0.17, 0.17, 0.17, 1];
 var TEXT_ON = [0, 0, 0, 1];
 var TEXT_OFF = [0.6, 0.6, 0.6, 1];
+// Group mutes match the return's displayed name, ignoring case. "STRINGS + BRASS" is one name.
+var GROUPS = [
+	{ id: "drums", label: "DRUMS", names: ["KICK", "SNARE", "PERC", "CYMBALS"] },
+	{ id: "bass", label: "BASS", names: ["BASS"] },
+	{ id: "mus", label: "MUS", names: ["KEYS", "SYNTHS", "GTR", "STRINGS + BRASS", "FX"] },
+	{ id: "vox", label: "VOX", names: ["LV", "BV"] }
+];
 
 var api = null;
 var tracksWatcher = null;
@@ -43,7 +51,35 @@ function deviceButton(i) {
 	return parent ? parent.getnamed("dmute_" + i) : null;
 }
 
-function setStatus(text) { box("status").message("set", text); }
+// The status comment does not clip. Glyph widths are for 12pt. The window later scales the
+// box with the width and the font with the tighter axis, and the font stops at 8pt, so a
+// line fitted to the 780px design box can run into UNMUTE ALL after a shrink.
+var STATUS_W = 780;
+var statusText = "";
+var statusShown = null;
+function statusFitWidth() {
+	var w = STATUS_W, f = 12, o = box("status");
+	if (o && o.getboxattr && o.getattr) {
+		var r = o.getboxattr("presentation_rect");
+		var font = o.getattr("fontsize");
+		if (font instanceof Array) font = font[0];
+		if (r && r.length >= 3 && r[2] > 0) w = r[2];
+		if (typeof font === "number" && font > 0) f = font;
+	}
+	return w * 12 / f;
+}
+function showStatus() {
+	var o = box("status");
+	if (!o) return;
+	var fitted = fitName(statusText, statusFitWidth());
+	if (fitted === statusShown) return;
+	statusShown = fitted;
+	o.message("set", fitted);
+}
+function setStatus(text) {
+	statusText = String(text);
+	showStatus();
+}
 
 function paint(o, color, text) {
 	if (!o) return;
@@ -73,6 +109,7 @@ function makeMuteCallback(i) {
 		if (args && args[0] === "mute" && strips[i]) {
 			strips[i].muted = !!args[1];
 			paintMute(i);
+			paintGroups();
 		}
 	};
 }
@@ -218,9 +255,56 @@ function build() {
 		strips[s].volWatcher.property = "value";
 		paintMute(s);
 	}
+	paintGroups();
 	if (!strips.length) setStatus("No return tracks found");
-	else setStatus(unmatched.length ? "No audio track named " + unmatched.join(", ") : "");
+	else {
+		var notes = [];
+		if (unmatched.length) notes.push("No audio track named " + unmatched.join(", "));
+		var missing = missingGroupNames();
+		if (missing.length) notes.push("No return named " + missing.join(", "));
+		setStatus(notes.join(". "));
+	}
 	place();
+}
+
+function findStrips(name) {
+	var key = String(name).toLowerCase();
+	var found = [];
+	for (var i = 0; i < strips.length; i++) {
+		if (strips[i].name.toLowerCase() === key) found.push(i);
+	}
+	return found;
+}
+function groupById(id) {
+	for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i].id === id) return GROUPS[i];
+	return null;
+}
+function groupMembers(g) {
+	var found = [], missing = [];
+	for (var n = 0; n < g.names.length; n++) {
+		var hits = findStrips(g.names[n]);
+		if (!hits.length) missing.push(g.names[n]);
+		else for (var h = 0; h < hits.length; h++) found.push(hits[h]);
+	}
+	return { found: found, missing: missing };
+}
+function missingGroupNames() {
+	var missing = [];
+	for (var g = 0; g < GROUPS.length; g++) {
+		var mem = groupMembers(GROUPS[g]);
+		for (var n = 0; n < mem.missing.length; n++) missing.push(mem.missing[n]);
+	}
+	return missing;
+}
+// Yellow while any matched return is open, grey when every one is muted or none exist.
+function paintGroups() {
+	for (var g = 0; g < GROUPS.length; g++) {
+		var mem = groupMembers(GROUPS[g]);
+		var open = false;
+		for (var i = 0; i < mem.found.length; i++) if (!strips[mem.found[i]].muted) open = true;
+		var on = mem.found.length && open;
+		paint(box("g_" + GROUPS[g].id), on ? COLOR_ACTIVE : COLOR_OFF, on ? TEXT_ON : TEXT_OFF);
+	}
 }
 
 // Spreads the strips in use across the mixer area, centred, through big_window.js. Runs only
@@ -273,10 +357,12 @@ function refresh() {
 }
 
 // Picks up added or moved tracks, and only while the window is visible.
+// Also refits the status line after the window scale changes the box or the font.
 function poll() {
 	if (!ready) return;
 	var win = this.patcher.wind;
 	if (!win || !win.visible) return;
+	showStatus();
 	refresh();
 }
 
@@ -325,6 +411,28 @@ function mute(i) {
 	if (!strips[i]) return;
 	// The display changes when Live's notification confirms the new state.
 	at(returnPath(i)).set("mute", strips[i].muted ? 0 : 1);
+}
+// One press mutes every open return in the group. The next press, when all are muted,
+// opens them again. A name with no return is skipped. The button does nothing only when
+// the whole group is missing.
+function group(id) {
+	if (!ready) return;
+	refresh();
+	var g = groupById(String(id));
+	if (!g) return;
+	var mem = groupMembers(g);
+	if (!mem.found.length) {
+		setStatus(g.label + ": no return named " + mem.missing.join(", "));
+		return;
+	}
+	var mute = 0, i;
+	for (i = 0; i < mem.found.length; i++) {
+		if (!first(at(returnPath(mem.found[i])).get("mute"))) { mute = 1; break; }
+	}
+	for (i = 0; i < mem.found.length; i++) {
+		var cur = first(at(returnPath(mem.found[i])).get("mute")) ? 1 : 0;
+		if (cur !== mute) api.set("mute", mute);
+	}
 }
 // UNMUTE ALL: unmutes every return in the mixer.
 // Reads each return's mute from Live rather than the stored state, so one press always works.
