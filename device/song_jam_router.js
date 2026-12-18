@@ -590,7 +590,7 @@ function render(now) {
 	send(6, currentTitle() || "--");
 	if (lastScene !== S.cur) { lastScene = S.cur; outlet(7, "scene", S.cur); }
 	send(0, S.cur ? SECTIONS[S.sec].name : "--");
-	send(1, S.mode === "song" ? "SONG" : (S.mode === "jam" ? "JAM" : "--"));
+	send(1, S.mode === "song" ? "SONG" : (S.mode === "jam" ? "LOOP" : "--"));
 	var pending, bars = "--";
 	if (S.commit) {
 		pending = "LOCKED: " + sceneLabel(S.commit.scene);
