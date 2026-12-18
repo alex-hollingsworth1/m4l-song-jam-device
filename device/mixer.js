@@ -12,7 +12,7 @@ var MAX_STRIPS = 12;
 // Strip area in design coordinates, matching big_view() in tools/build_device.py. Strips share
 // the area's width, up to MAX_STRIP_W each, and are centred in it.
 var AREA_X = 32, AREA_W = 936, STRIP_GAP = 8, MAX_STRIP_W = 150;
-var FADER_W = 30, FADER_GAP = 4;
+var FADER_W = 25, FADER_GAP = 4;
 var ROWS = { name_: [498, 30], mute_: [532, 56], vol_: [532, 180] };
 var placedCount = -1;
 var COLOR_ACTIVE = [1.0, 0.85, 0.0, 1]; // yellow = playing (unmuted), like Live's track activator
