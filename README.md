@@ -80,11 +80,11 @@ The lower half of the main window has one strip per return track, up to 12, name
 | Control | What it does |
 |---|---|
 | **M** | Mutes the return track. Yellow while playing, grey while muted |
-| **Fader** | Sets the return track's volume. 36px wide, darker yellow than M. Follows the fader in Live, including automation |
+| **Fader** | Sets the return track's volume. 25px wide, darker yellow than M. Follows the fader in Live, including automation |
 | **UNMUTE ALL** | Unmutes every return track in the mixer. Also in the device view, under the switches, where it can be MIDI-mapped |
 
 - **MIDI mapping mutes:** the device view has an on/off switch per return track, named after it, beside the main controls. Map these with Cmd+M, because Live can't map controls in a separate window. Yellow means the return is playing and grey means muted, like Live's track activators. One press of a note or button flips it, and the switches stay in sync with the window's M buttons and work with the window closed. Each mapping follows a position, not a return track, so if you add, remove or reorder returns, check your mappings.
-- **Layout:** the strips share the mixer's width, up to a maximum strip width, centred. The name uses the strip's width. M sits under the name, to the left of a 36px fader. The window's size never changes by itself; it scales when you resize it. Reopening it refreshes track names.
+- **Layout:** the strips share the mixer's width, up to a maximum strip width, centred. The name uses the strip's width. M sits under the name, to the left of a 25px fader. The window's size never changes by itself; it scales when you resize it. Reopening it refreshes track names.
 - **Unmatched returns:** the mixer's status line lists returns with no audio track of the same name.
 - **Mutes persist:** they stay on through scene changes and are saved with the set, so a forgotten mute silently kills that return.
 - **Stopping every track:** the router sees nothing playing at the next boundary and returns to waiting, so you'd need to launch a scene.
