@@ -379,10 +379,11 @@ function makeWindow(size, opts = {}) {
   for (const [i, n] of ['cancel', 'prev', 'next'].entries()) add(n, [20 + i * 230, 375, 220, 50], 20);
   for (const n of ['title', 'cap_0', 'val_0', 'cap_2', 'val_2', 'cap_3', 'val_3', 'val_4']) add(n, [130, 145, 570, 60], 46);
   const names = ['title', 'song', 'jam', 'cancel', 'prev', 'next', 'cap_0', 'val_0', 'cap_2', 'val_2', 'cap_3', 'val_3', 'val_4'];
-  if (opts.slider) {
+  if (opts.slider || opts.jsui) {
     names.push('vol_0');
     add('vol_0', [77, 532, 26, 180], 12);
-    objs.vol_0.maxclass = 'slider';
+    objs.vol_0.maxclass = opts.jsui ? 'jsui' : 'slider';
+    if (opts.jsui) objs.vol_0.getattr = () => { throw new Error('no fontsize'); };
   }
   if (opts.missing) delete objs[opts.missing];
   const logs = [];
@@ -411,6 +412,12 @@ test('Window: no work when the size is unchanged or the window is hidden', () =>
 });
 test('Window: a slider scales its rect and is not given a font', () => {
   const W = makeWindow([1440, 1010], { slider: true }); W.ctx.poll();
+  assert.deepStrictEqual(W.objs.vol_0.rect, [154, 1064, 52, 360]);
+  assert.strictEqual(W.objs.vol_0.font, 12);
+  assert.strictEqual(W.logs.length, 0);
+});
+test('Window: a fader scales and a missing font does not disable resizing', () => {
+  const W = makeWindow([1440, 1010], { jsui: true }); W.ctx.poll();
   assert.deepStrictEqual(W.objs.vol_0.rect, [154, 1064, 52, 360]);
   assert.strictEqual(W.objs.vol_0.font, 12);
   assert.strictEqual(W.logs.length, 0);
@@ -489,6 +496,7 @@ function makeMixer(returns, tracks, opts = {}) {
         if (n === 'value') return [r.volume == null ? 0.85 : r.volume];
         if (n === 'min') return [0];
         if (n === 'max') return [1];
+        if (n === 'default_value') return [r.def == null ? 0.85 : r.def];
         throw new Error('get ' + n);
       }
       if ((m = rt.exec(this.path))) { if (n === 'mute') return [returns[+m[1]].mute ? 1 : 0]; throw new Error('get ' + n); }
@@ -746,6 +754,16 @@ test('Mixer: after returns move, the fader writes the return now in that slot', 
   assert.strictEqual(rets[0].volume, 0.3);
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'value'), [['value', 0, 0.3]]);
 });
+test('Mixer: a double-click resets the fader to the return default', () => {
+  const rets = RETS(); rets[0].volume = 0.4; rets[0].def = 0.85;
+  const M = makeMixer(rets, TRKS()); M.ctx.opened();
+  M.ctx.volreset(0);
+  assert.strictEqual(rets[0].volume, 0.85);
+  assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.85]);
+  const quiet = makeMixer([{ name: 'A-KICK', volume: 0.2, def: 0 }], []); quiet.ctx.opened();
+  quiet.ctx.volreset(0);
+  assert.strictEqual(quiet.returns[0].volume, 0);
+});
 test('Mixer layout: only re-placed when the number of returns changes', () => {
   const rets = RN(3); const M = makeMixer(rets, []); M.ctx.opened(); const n = M.sent.length; M.ctx.opened();
   assert.strictEqual(M.sent.length, n); rets.push({ name: 'NEW' }); M.ctx.opened(); assert.ok(M.sent.length > n);
@@ -834,18 +852,17 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   walk(patcher);
   const byId = id => boxes.find(b => b.id === id);
   const vol = byId('vol_0');
-  assert.strictEqual(vol.maxclass, 'slider');
-  assert.strictEqual(vol.orientation, 2);
-  assert.strictEqual(vol.floatoutput, 1);
-  assert.strictEqual(vol.relative, 0);
+  assert.strictEqual(vol.maxclass, 'jsui');
+  assert.strictEqual(vol.filename, 'fader.js');
+  assert.strictEqual(vol.border, 0);
   assert.strictEqual(vol.parameter_enable, 0);
-  assert.strictEqual(vol.size, 1);
-  assert.strictEqual(vol.min, 0);
-  assert.deepStrictEqual(vol.knobcolor, [0.45, 0.62, 0.78, 1]);
-  assert.deepStrictEqual(vol.elementcolor, [0.2, 0.2, 0.2, 1]);
   assert.deepStrictEqual(vol.presentation_rect, [78, 532, 25, 180]);
   assert.strictEqual(byId('m_vol_0').text, 'vol 0 $1');
-  assert.strictEqual(byId('vol_11').maxclass, 'slider');
+  assert.strictEqual(byId('m_vol_0_reset').text, 'volreset 0');
+  assert.strictEqual(byId('vol_11').maxclass, 'jsui');
+  const faderJs = fs.readFileSync(path.join(__dirname, '../device/fader.js'), 'utf8');
+  assert.ok(faderJs.includes('0.45, 0.62, 0.78, 1'));
+  assert.ok(faderJs.includes('function ondblclick'));
   assert.strictEqual(byId('play_0'), undefined);
   assert.strictEqual(byId('stop_0'), undefined);
   assert.strictEqual(byId('mute_0').text, 'M');

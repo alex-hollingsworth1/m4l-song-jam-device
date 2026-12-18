@@ -50,7 +50,7 @@ Nothing touches the current clips until that fire, so a mode change can't restar
 - **Scene names.** Sections come from the naming rules above. Any change to the scene list disarms the router until you stop and press RESCAN, or undo. A rename rescans by itself when stopped; while playing, the status shows `Scene renamed: updates at Stop` and the rescan happens at Stop. A scene that should be ignored but lacks the `_` becomes a section, so check the console's section list.
 
 ## Install
-1. Copy `device/SongJamRouter.amxd`, `device/song_jam_router.js`, `device/big_window.js` and `device/mixer.js` into one folder in your User Library.
+1. Copy `device/SongJamRouter.amxd`, `device/song_jam_router.js`, `device/big_window.js`, `device/mixer.js` and `device/fader.js` into one folder in your User Library.
 2. Drag the device onto a MIDI track. It passes MIDI through unchanged, so any spare MIDI track is fine, but don't put it on a track you might delete.
 3. Click the device's Edit button, click **Freeze** in the Max toolbar, and save. This embeds the JS files, so the device no longer needs them separately.
 4. In the Max editor window, open Window > Max Console and read the scan table: `ROUTER song INTRO | scene 4 'INTRO' | 16 bars (auto) | n clips`. Check that every scene name and bar count is right, and clear every `ROUTER WARN`.
@@ -75,12 +75,12 @@ Name any scene `SONG: <title>`, and the device and large window show the title. 
 - **Resizing:** drag the window's edge and the contents scale to fit, including text size. Live fixes the device strip's height, so only the large window resizes.
 
 ## Mixer
-The lower half of the main window has one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). The name sits above an M button, with a fader beside them. The fader sets that return's volume in Live, in steel blue so it stays distinct from the yellow mute button, and M mutes the return. Volume and mute are separate. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window. The faders are plain sliders in the window, so they are not MIDI-mappable. A drag follows the mouse, and moving the fader in Live moves the window one.
+The lower half of the main window has one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). The name sits above an M button, with a fader beside them. The fader sets that return's volume in Live, in steel blue so it stays distinct from the yellow mute button, and M mutes the return. Volume and mute are separate. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window. The faders are drawn in the window, so they are not MIDI-mappable. A drag follows the mouse, a double-click returns that return to its default volume (0 dB), and moving the fader in Live moves the window one.
 
 | Control | What it does |
 |---|---|
 | **M** | Mutes the return track. Yellow while playing, grey while muted |
-| **Fader** | Sets the return track's volume. 25px wide, steel blue so it stays distinct from the yellow M. Follows the fader in Live, including automation |
+| **Fader** | Sets the return track's volume. 25px wide, steel blue so it stays distinct from the yellow M. Drag follows the mouse. Double-click resets it to the return's default, 0 dB. Follows the fader in Live, including automation |
 | **UNMUTE ALL** | Unmutes every return track in the mixer. Also in the device view, under the switches, where it can be MIDI-mapped |
 | **DRUMS, BASS, MUS, VOX** | A 2×2 block to the right of LOOP, level with SONG and LOOP. DRUMS and BASS on top, MUS and VOX below. Each mutes or unmutes a group of returns by name. Yellow while any return in the group is open, grey when all of them are muted |
 
