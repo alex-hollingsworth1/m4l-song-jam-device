@@ -842,6 +842,57 @@ test('Lamp and repeat buttons are labelled LOOP and REPEAT on the window and the
   assert.strictEqual(byId('m_reqjam').text, 'reqjam');
   assert.strictEqual(byId('m_prev').text, 'prev');
 });
+function makeFader(height = 100) {
+  const out = [];
+  const g = {
+    inited: 0, relative_coords: null, autofill: null, size: [25, height], redraws: 0, ops: [],
+    init() { this.inited++; },
+    redraw() { this.redraws++; },
+    set_source_rgba(...c) { this.ops.push(['color', ...c]); },
+    rectangle(...r) { this.ops.push(['rect', ...r]); },
+    fill() { this.ops.push(['fill']); },
+  };
+  const ctx = vm.createContext({ mgraphics: g, Math, outlet: (...a) => out.push(a) });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../device/fader.js'), 'utf8'), ctx);
+  return { ctx, g, out };
+}
+test('Fader: starts drawing, and a drag emits a clamped value', () => {
+  const F = makeFader();
+  assert.strictEqual(F.g.inited, 1);
+  assert.strictEqual(F.g.relative_coords, 0);
+  assert.strictEqual(F.g.autofill, 0);
+  F.ctx.onclick(0, -20);
+  F.ctx.ondrag(0, 25, 1);
+  F.ctx.ondrag(0, 400, 1);
+  assert.deepStrictEqual(F.out, [[0, 1], [0, 0.75], [0, 0]]);
+});
+test('Fader: mouse-up and a nudge after double-click do not overwrite the reset', () => {
+  const F = makeFader();
+  F.ctx.onclick(0, 40);
+  F.out.length = 0;
+  F.ctx.ondrag(0, 10, 0);
+  assert.deepStrictEqual(F.out, []);
+  F.ctx.ondblclick();
+  assert.deepStrictEqual(F.out, [[1, 'bang']]);
+  F.ctx.ondrag(0, 10, 1);
+  F.ctx.ondrag(0, 10, 0);
+  assert.deepStrictEqual(F.out, [[1, 'bang']]);
+  F.ctx.ondrag(0, 50, 1);
+  assert.deepStrictEqual(F.out, [[1, 'bang'], [0, 0.5]]);
+});
+test('Fader: set and setminmax redraw without sending a value', () => {
+  const F = makeFader();
+  const drawn = F.g.redraws;
+  F.ctx.set(0.4);
+  F.ctx.setminmax(0, 1);
+  F.ctx.set(2);
+  assert.ok(F.g.redraws > drawn);
+  assert.deepStrictEqual(F.out, []);
+  F.g.ops = [];
+  F.ctx.paint();
+  assert.deepStrictEqual(F.g.ops.filter(o => o[0] === 'color').map(o => o.slice(1)), [[0.2, 0.2, 0.2, 1], [0.45, 0.62, 0.78, 1]]);
+  assert.deepStrictEqual(F.g.ops.filter(o => o[0] === 'rect')[1].slice(1), [0, 0, 25, 100]);
+});
 test('Window faders, title, and lamps match the agreed layout', () => {
   const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
   const i = raw.indexOf('ptch');
@@ -860,10 +911,6 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.strictEqual(byId('m_vol_0').text, 'vol 0 $1');
   assert.strictEqual(byId('m_vol_0_reset').text, 'volreset 0');
   assert.strictEqual(byId('vol_11').maxclass, 'jsui');
-  const faderJs = fs.readFileSync(path.join(__dirname, '../device/fader.js'), 'utf8');
-  assert.ok(faderJs.includes('0.45, 0.62, 0.78, 1'));
-  assert.ok(faderJs.includes('mgraphics.init()'));
-  assert.ok(faderJs.includes('function ondblclick'));
   assert.strictEqual(byId('play_0'), undefined);
   assert.strictEqual(byId('stop_0'), undefined);
   assert.strictEqual(byId('mute_0').text, 'M');

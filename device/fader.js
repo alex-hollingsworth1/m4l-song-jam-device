@@ -12,6 +12,7 @@ mgraphics.relative_coords = 0;
 mgraphics.autofill = 0;
 
 var vmin = 0, vmax = 1, value = 0;
+var ignoreDrag = false;
 var FILL = [0.45, 0.62, 0.78, 1]; // steel blue
 var TRACK = [0.2, 0.2, 0.2, 1];
 
@@ -49,9 +50,23 @@ function send(v) {
 	mgraphics.redraw();
 	outlet(0, v);
 }
-function onclick(x, y) { send(yToVal(y)); }
-function ondrag(x, y) { send(yToVal(y)); }
-function ondblclick() { outlet(1, "bang"); }
+function onclick(x, y) {
+	ignoreDrag = false;
+	send(yToVal(y));
+}
+// button is 0 on mouse-up. A release or a nudge after a double-click must not
+// write a new value over the reset.
+function ondrag(x, y, button) {
+	if (!button || ignoreDrag) {
+		if (!button) ignoreDrag = false;
+		return;
+	}
+	send(yToVal(y));
+}
+function ondblclick() {
+	ignoreDrag = true;
+	outlet(1, "bang");
+}
 // From mixer.js, so an echo or a reset moves the fill without sending it back.
 function set(v) {
 	value = clamp(+v);
