@@ -597,23 +597,23 @@ test('Mixer layout: strips share the card width, centred, and the window is neve
   const mutes = placed(M, 'mute_'), vols = placed(M, 'vol_'), names = placed(M, 'name_');
   assert.strictEqual(mutes.length, 12); assert.strictEqual(placed(M, 'play_').length, 0);
   assert.deepStrictEqual(names[0], [32, 498, 71, 30]);
-  assert.deepStrictEqual(mutes[0], [32, 532, 31, 56]);
-  assert.deepStrictEqual(vols[0], [67, 532, 36, 180]);
+  assert.deepStrictEqual(mutes[0], [32, 532, 37, 56]);
+  assert.deepStrictEqual(vols[0], [73, 532, 30, 180]);
   assert.ok(Math.abs(vols[11][0] + vols[11][2] - 968) <= 1);
   assert.deepStrictEqual(Array.from(M.ctx.patcher.wind.size), [1000, 736]);
 });
 test('Mixer layout: eight returns match the fader column in the mockup', () => {
   const M = makeMixer(RN(8), []); M.ctx.opened();
-  assert.deepStrictEqual(placed(M, 'mute_')[0], [32, 532, 70, 56]);
+  assert.deepStrictEqual(placed(M, 'mute_')[0], [32, 532, 76, 56]);
   assert.deepStrictEqual(placed(M, 'name_')[0], [32, 498, 110, 30]);
-  assert.deepStrictEqual(placed(M, 'vol_')[0], [106, 532, 36, 180]);
+  assert.deepStrictEqual(placed(M, 'vol_')[0], [112, 532, 30, 180]);
   assert.strictEqual(placed(M, 'vol_')[7][0] + placed(M, 'vol_')[7][2], 968);
 });
 test('Mixer layout: few returns get capped-width strips in the middle', () => {
   const M = makeMixer(RN(2), []); M.ctx.opened();
-  assert.deepStrictEqual(placed(M, 'mute_'), [[346, 532, 110, 56], [504, 532, 110, 56]]);
+  assert.deepStrictEqual(placed(M, 'mute_'), [[346, 532, 116, 56], [504, 532, 116, 56]]);
   assert.deepStrictEqual(placed(M, 'name_'), [[346, 498, 150, 30], [504, 498, 150, 30]]);
-  assert.deepStrictEqual(placed(M, 'vol_'), [[460, 532, 36, 180], [618, 532, 36, 180]]);
+  assert.deepStrictEqual(placed(M, 'vol_'), [[466, 532, 30, 180], [624, 532, 30, 180]]);
 });
 test('Mixer: fader follows the return volume and writes it back once', () => {
   const rets = RETS(); rets[0].volume = 0.85;
@@ -778,13 +778,13 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.strictEqual(vol.min, 0);
   assert.deepStrictEqual(vol.knobcolor, [0.839, 0.69, 0, 1]);
   assert.deepStrictEqual(vol.elementcolor, [0.2, 0.2, 0.2, 1]);
-  assert.deepStrictEqual(vol.presentation_rect, [67, 532, 36, 180]);
+  assert.deepStrictEqual(vol.presentation_rect, [73, 532, 30, 180]);
   assert.strictEqual(byId('m_vol_0').text, 'vol 0 $1');
   assert.strictEqual(byId('vol_11').maxclass, 'slider');
   assert.strictEqual(byId('play_0'), undefined);
   assert.strictEqual(byId('stop_0'), undefined);
   assert.strictEqual(byId('mute_0').text, 'M');
-  assert.deepStrictEqual(byId('mute_0').presentation_rect, [32, 532, 31, 56]);
+  assert.deepStrictEqual(byId('mute_0').presentation_rect, [32, 532, 37, 56]);
   assert.deepStrictEqual(byId('name_0').presentation_rect, [32, 498, 71, 30]);
   assert.strictEqual(byId('title').fontsize, 40);
   assert.strictEqual(byId('val_0').fontsize, 44);

@@ -148,7 +148,7 @@ def big_button(box_id, value, rect, x, size, m, patch_y=300, **extra):
 # Darker than the mute yellow [1, 0.85, 0], so a fader and an open return stay distinct.
 FADER_COLOR = [0.839, 0.69, 0, 1]
 FADER_TRACK = [0.2, 0.2, 0.2, 1]
-FADER_W, FADER_GAP = 36, 4
+FADER_W, FADER_GAP = 30, 4
 
 
 def window_slider(box_id, rect, x, index):
