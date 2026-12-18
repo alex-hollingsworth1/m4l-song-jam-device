@@ -604,6 +604,8 @@ test('Mixer: fader follows the return volume and writes it back once', () => {
   w.cb(['value', 0.2]);
   assert.deepStrictEqual(M.obj('vol_0').msgs.set, [0.2]);
   assert.strictEqual(M.log.length, n);
+  M.ctx.vol(0, 0.4);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'value'), [['value', 0, 0.4], ['value', 0, 0.4]]);
 });
 test('Mixer: a move back to the last confirmed volume is still written', () => {
   const rets = RETS(); rets[0].volume = 0.5;
@@ -711,7 +713,10 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   const vol = byId('vol_0');
   assert.strictEqual(vol.maxclass, 'live.slider');
   assert.strictEqual(vol.orientation, 0);
-  assert.strictEqual(vol.parameter_enable, 0);
+  assert.strictEqual(vol.parameter_enable, 1);
+  assert.strictEqual(vol.parameter_mappable, 0);
+  assert.strictEqual(vol.relative, 0);
+  assert.strictEqual(vol.saved_attribute_attributes.valueof.parameter_visibility, 2);
   assert.strictEqual(vol.showname, 0);
   assert.strictEqual(vol.shownumber, 0);
   assert.deepStrictEqual(vol.slidercolor, [0.839, 0.69, 0, 1]);

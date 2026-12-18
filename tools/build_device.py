@@ -163,7 +163,7 @@ FADER_W, FADER_GAP = 26, 4
 
 
 def live_slider(box_id, rect, x, index):
-    """A vertical fader. Not a device parameter, so Live cannot MIDI-map the window."""
+    """A vertical fader. Stored as a hidden device parameter, and not MIDI-mappable."""
     add(
         box_id,
         maxclass="live.slider",
@@ -172,7 +172,7 @@ def live_slider(box_id, rect, x, index):
         outlettype=["", "float"],
         orientation=0,
         relative=0,
-        parameter_enable=0,
+        parameter_enable=1,
         parameter_mappable=0,
         showname=0,
         shownumber=0,
@@ -189,6 +189,7 @@ def live_slider(box_id, rect, x, index):
                 "parameter_mmin": 0.0,
                 "parameter_shortname": f"R{index + 1} Vol",
                 "parameter_type": 0,
+                "parameter_visibility": 2,
             }
         },
     )

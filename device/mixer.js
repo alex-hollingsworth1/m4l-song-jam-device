@@ -87,6 +87,9 @@ function makeVolCallback(i) {
 			strips[i].volume = +args[1];
 			var o = box("vol_" + i);
 			if (o) o.message("set", strips[i].volume);
+			// Live moved the volume. Compare the next drag with this, so a return to the
+			// level sent before this change is still written.
+			strips[i].sent = strips[i].volume;
 		}
 	};
 }
