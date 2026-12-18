@@ -27,7 +27,8 @@ function capture(patcher) {
 		var r = o.getboxattr("presentation_rect");
 		// Panels and sliders have no text to scale. getattr on a slider can throw and disable
 		// resizing for the whole window.
-		var f = (o.maxclass === "panel" || o.maxclass === "slider" || o.maxclass === "live.slider") ? null : o.getattr("fontsize");
+		// Faders are a jsui with no text. getattr on one can throw and disable resizing.
+		var f = (o.maxclass === "panel" || o.maxclass === "slider" || o.maxclass === "live.slider" || o.maxclass === "jsui") ? null : o.getattr("fontsize");
 		var rect = placed[NAMES[i]] || [r[0], r[1], r[2], r[3]];
 		result[NAMES[i]] = { obj: o, rect: rect, font: f instanceof Array ? f[0] : f };
 	}

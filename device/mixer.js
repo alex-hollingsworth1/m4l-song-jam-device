@@ -141,6 +141,11 @@ function showVolume(i) {
 	strips[i].volume = +first(at(volPath(i)).get("value"));
 	strips[i].sent = strips[i].volume;
 	strips[i].dragUntil = 0;
+	strips[i].unity = 0.85; // Live's 0 dB, if the parameter has no default
+	try {
+		var raw = first(at(volPath(i)).get("default_value"));
+		if (raw !== undefined && raw !== null && !isNaN(+raw)) strips[i].unity = +raw;
+	} catch (e) {}
 	var o = box("vol_" + i);
 	if (!o) return;
 	o.message("setminmax", min, max);
@@ -404,6 +409,19 @@ function vol(i, v) {
 	strips[i].dragUntil = Date.now() + 250;
 	strips[i].sent = v;
 	at(volPath(i)).set("value", v);
+}
+// Double-click on the window fader. Returns the return to its default, which is 0 dB.
+function volreset(i) {
+	if (!ready) return;
+	refresh();
+	if (!strips[i]) return;
+	var d = strips[i].unity;
+	if (typeof d !== "number" || isNaN(d)) d = 0.85;
+	strips[i].dragUntil = Date.now() + 250;
+	strips[i].sent = d;
+	at(volPath(i)).set("value", d);
+	var o = box("vol_" + i);
+	if (o) o.message("set", d);
 }
 function mute(i) {
 	if (!ready) return;

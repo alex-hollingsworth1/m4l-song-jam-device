@@ -145,40 +145,38 @@ def big_button(box_id, value, rect, x, size, m, patch_y=300, **extra):
     wire("m_" + box_id, "out")
 
 
-# Darker than the mute yellow [1, 0.85, 0], so a fader and an open return stay distinct.
-FADER_COLOR = [0.839, 0.69, 0, 1]
-FADER_TRACK = [0.2, 0.2, 0.2, 1]
+# Painted by device/fader.js: steel blue on a dark track, distinct from the yellow mute.
 FADER_W, FADER_GAP = 25, 4
 
 
 def window_slider(box_id, rect, x, index):
     """A vertical fader in the floating window.
 
-    A plain slider tracks a drag there. live.slider is a device parameter, and in this
-    window Live does not follow the mouse, so the thumb stays put until you let go.
+    A jsui, not live.slider. live.slider does not follow the mouse in this window, and a
+    plain slider cannot see a double-click. fader.js drags like the old slider and a
+    double-click asks mixer.js to restore the return's default volume.
     """
     add(
         box_id,
-        maxclass="slider",
+        maxclass="jsui",
+        filename="fader.js",
         numinlets=1,
-        numoutlets=1,
-        outlettype=[""],
-        orientation=2,
-        relative=0,
-        floatoutput=1,
+        numoutlets=2,
+        outlettype=["", "bang"],
+        border=0,
+        bgcolor=[0.2, 0.2, 0.2, 1],
         parameter_enable=0,
-        min=0.0,
-        size=1.0,
-        knobcolor=FADER_COLOR,
-        elementcolor=FADER_TRACK,
-        bgcolor=FADER_TRACK,
         varname=box_id,
         patching_rect=[x, 600, FADER_W, 80],
         presentation=1,
         presentation_rect=rect,
     )
     msg("m_" + box_id, f"vol {index} $1", x, 690)
-    wire(box_id, "m_" + box_id)
+    msg("m_" + box_id + "_reset", f"volreset {index}", x, 720)
+    wire(box_id, "m_" + box_id, 0)
+    wire(box_id, "m_" + box_id + "_reset", 1)
+    wire("m_" + box_id + "_reset", "mix_js")
+    wire("m_" + box_id, "out")
 
 
 def window_patcher(width, height, x=200.0, y=120.0):
