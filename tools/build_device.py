@@ -145,11 +145,6 @@ def big_button(box_id, value, rect, x, size, m, patch_y=300, **extra):
     wire("m_" + box_id, "out")
 
 
-def svg_picture(svg):
-    """live.text attributes that draw an SVG in place of text, in the current text colour."""
-    return {"usepicture": 1, "pictures": [svg, svg], "remapsvgcolors": 1, "usesvgviewbox": 1}
-
-
 def icon(svg):
     """live.text attributes that draw an SVG in the button's text colour."""
     return {
@@ -257,7 +252,7 @@ def big_view():
     text("title", "--", [32, 18, 936, 50], 195, 34.0, WHITE)
     wire("in_6", "title")
     big_button("song", "SONG", [32, 74, 462, 100], 10, 44.0, "reqsong")
-    big_button("jam", "JAM", [506, 74, 462, 100], 100, 44.0, "reqjam")
+    big_button("jam", "LOOP", [506, 74, 462, 100], 100, 44.0, "reqjam")
     obj("route", "route song jam", 3, 3, 110, 95)
     wire("in_5", "route")
     wire("route", "song", 0)
@@ -271,7 +266,7 @@ def big_view():
     text("val_4", "", [32, 358, 936, 28], 170, 15.0, GREY)
     wire("in_4", "val_4")
     big_button("cancel", "CANCEL", [32, 394, 304, 50], 190, 20.0, "cancel")
-    big_button("prev", "RESTART", [348, 394, 304, 50], 370, 20.0, "prev", **icon("icon_restart.svg"))
+    big_button("prev", "REPEAT", [348, 394, 304, 50], 370, 20.0, "prev")
     big_button("next", "NEXT", [664, 394, 304, 50], 280, 20.0, "next")
     router_names = ["card_router", "title", "song", "jam", "cancel", "prev", "next",
                     "cap_0", "val_0", "cap_2", "val_2", "cap_3", "val_3", "val_4"]
@@ -353,12 +348,12 @@ wire("p_enabled", "js")
 
 # Device view. Each button sends a bang on press, which drives a single js message.
 button("b_song", "SONG", "Request Song", "Song", [6, 6, 47, 30], 20, 14.0)
-button("b_jam", "JAM", "Request Jam", "Jam", [56, 6, 46, 30], 100, 14.0)
+button("b_jam", "LOOP", "Request Loop", "Loop", [56, 6, 46, 30], 100, 14.0)
 button("b_toggle", "TOGGLE", "Song Jam Toggle", "Toggle", [6, 39, 96, 18], 180)
 button("b_cancel", "CANCEL", "Cancel Pending", "Cancel", [6, 60, 96, 18], 260)
-# Restarts the current section. The message is still "prev" inside the code. The icon takes
-# the device theme's text colour, so it matches the other device buttons.
-button("b_prev", "RESTART", "Restart Section", "Restart", [6, 81, 46, 18], 660, **svg_picture("icon_restart.svg"))
+# Repeats the current section. The message is still "prev" inside the code.
+# REPEAT at 9pt fits this 46px button; the window button is the same word at 20pt.
+button("b_prev", "REPEAT", "Repeat Section", "Repeat", [6, 81, 46, 18], 660, 9.0)
 button("b_next", "NEXT", "Manual Next", "Next", [56, 81, 46, 18], 340)
 button("b_rescan", "RESCAN", "Rescan Set", "Rescan", [6, 149, 96, 18], 420)
 for b, m, x in [

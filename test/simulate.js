@@ -147,7 +147,7 @@ test('Manual launch of a mapped scene is followed; mode and counting update', ()
 });
 test('Manual launch replaces a committed router launch', () => {
   const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(31.5); L.fireScene(5, true); L.adv(1);
-  assert.deepStrictEqual(seq(L), [14, 5]); assert.strictEqual(L.out[0], 'INTRO'); assert.strictEqual(L.out[1], 'JAM');
+  assert.deepStrictEqual(seq(L), [14, 5]); assert.strictEqual(L.out[0], 'INTRO'); assert.strictEqual(L.out[1], 'LOOP');
 });
 test('Yellow scene launch is ignored and the song clock continues', () => {
   const L = makeLive({ lens: { 6: 32 } }); start(L, 6); L.adv(4); L.fireScene(7, true); L.adv(5);
@@ -248,7 +248,7 @@ test('RESTART and SONG / JAM: the most recent press wins', () => {
 });
 test('RESTART in a JAM relaunches it at the loop end, clears a SONG request, then keeps looping', () => {
   const L = makeLive({ lens: { 12: 16 } }); start(L, 12); L.adv(1); L.ctx.reqsong(); L.adv(1); L.ctx.prev(); L.adv(15);
-  assert.deepStrictEqual(seq(L), [12, 12]); assert.strictEqual(L.log[1][1], 16); assert.strictEqual(L.out[1], 'JAM');
+  assert.deepStrictEqual(seq(L), [12, 12]); assert.strictEqual(L.log[1][1], 16); assert.strictEqual(L.out[1], 'LOOP');
   L.adv(40); assert.deepStrictEqual(seq(L), [12, 12]); assert.strictEqual(L.routerFires, 1);
 });
 test('RESTART works on Intro and Intro JAM', () => {
@@ -360,7 +360,7 @@ test('A set with no sections disarms', () => {
 });
 test('The alternative JAM is followed as JAM of its section', () => {
   const L = makeLive({ lens: { 3: 16 } }); start(L, 3); L.adv(1);
-  assert.strictEqual(L.out[0], 'INTRO'); assert.strictEqual(L.out[1], 'JAM');
+  assert.strictEqual(L.out[0], 'INTRO'); assert.strictEqual(L.out[1], 'LOOP');
 });
 test('Insert a scene, then RESCAN when stopped: scenes are found at their new numbers', () => {
   const L = makeLive({ lens: { 6: 16 } }); L.names[9999 - 999] = ''; L.insertScene(); L.ctx.tick();
@@ -600,4 +600,28 @@ test('A rename while playing keeps the running sections and rescans at Stop', ()
 });
 test('A name observer reporting an unchanged name does not rescan', () => {
   const L = makeLive(); const before = L.ctx.MAP; rename(L, 10, 'VERSE 1'); assert.strictEqual(L.ctx.MAP, before);
+});
+test('Lamp and repeat buttons are labelled LOOP and REPEAT on the window and the device', () => {
+  const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
+  const i = raw.indexOf('ptch');
+  const len = raw.readUInt32LE(i + 4);
+  const patcher = JSON.parse(raw.slice(i + 8, i + 8 + len).toString('utf8').replace(/\0+$/, '')).patcher;
+  const boxes = [];
+  const walk = p => { for (const b of p.boxes) { boxes.push(b.box); if (b.box.patcher) walk(b.box.patcher); } };
+  walk(patcher);
+  const byId = id => boxes.find(b => b.id === id);
+  for (const id of ['jam', 'b_jam']) {
+    assert.strictEqual(byId(id).text, 'LOOP');
+    assert.strictEqual(byId(id).texton, 'LOOP');
+    assert.ok(!byId(id).usepicture);
+  }
+  for (const id of ['prev', 'b_prev']) {
+    assert.strictEqual(byId(id).text, 'REPEAT');
+    assert.strictEqual(byId(id).texton, 'REPEAT');
+    assert.ok(!byId(id).usepicture);
+  }
+  assert.strictEqual(byId('jam').varname, 'jam');
+  assert.strictEqual(byId('song').text, 'SONG');
+  assert.strictEqual(byId('m_reqjam').text, 'reqjam');
+  assert.strictEqual(byId('m_prev').text, 'prev');
 });
