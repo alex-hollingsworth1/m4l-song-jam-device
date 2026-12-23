@@ -11,7 +11,7 @@ function makeLive(opts = {}) {
   const lens = opts.lens || {};
   for (let i = 0; i < 40; i++) { L.order.push(1000 + i); }
   if (opts.removeFirst) L.order.splice(0, opts.removeFirst);
-  L.names = Object.assign({}, NAMES, opts.names || {});
+  L.names = opts.replaceNames ? (opts.names || {}) : Object.assign({}, NAMES, opts.names || {});
   const clipAt = s => (MAPPED.includes(s) || s === 7) ? { length: lens[s] || 32, looping: 1, lq: (opts.badQuant === s) ? 1 : 0 } : null;
   L.playingSlot = [-1, -1, -1];
   L.sceneColor = n => ([3,5,8,12,16,19,22,25,28,29,32,35].includes(n) ? 0xE040C0 : 0x12AB34);
@@ -118,6 +118,11 @@ test('Second press and CANCEL both remove the request', () => {
 test('Double message within debounce counts as one press', () => {
   const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.toggle(); L.ctx.toggle(); L.adv(32);
   assert.deepStrictEqual(seq(L), [14, 12]);
+});
+test('TOGGLE: a second message just outside the old 80ms window is still debounced', () => {
+  const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.toggle();
+  L.ms += 100; L.ctx.toggle(); L.adv(32);
+  assert.deepStrictEqual(seq(L), [14, 12], '100ms later must not cancel the request');
 });
 test('Press after commit applies to the incoming section, without a second launch', () => {
   const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(31.5);
@@ -241,6 +246,18 @@ test('RESTART: a second press cancels it, and a double-sent press counts once', 
   L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.prev(); L.ctx.prev(); L.adv(31);
   assert.deepStrictEqual(seq(L), [14, 14]);
 });
+test('REPEAT: a second message 100ms later is still debounced, not a cancel', () => {
+  const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.prev();
+  L.ms += 100; L.ctx.prev(); L.adv(31);
+  assert.deepStrictEqual(seq(L), [14, 14]);
+});
+test('REPEAT with no usable length is refused, not shown as a silent (repeat)', () => {
+  const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1);
+  L.ctx.S.len = 0; L.ctx.prev();
+  assert.strictEqual(L.ctx.S.restart, false);
+  assert.strictEqual(L.ctx.S.status, 'No length: cannot repeat');
+  assert.notStrictEqual(L.out[2], 'CHORUS 1 (repeat)');
+});
 test('RESTART and SONG / JAM: the most recent press wins', () => {
   let L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(1); L.ctx.prev(); L.adv(1); L.ctx.reqjam(); L.adv(31);
   assert.deepStrictEqual(seq(L), [14, 12]);
@@ -288,10 +305,11 @@ test('A number joined to the name matches its JAM: TRANSITION1 with TRANSITION-1
   const L = makeLive({ names: { 16: 'TRANSITION-1-JAM', 17: 'TRANSITION1' } }); assert.strictEqual(L.ctx.S.armed, true);
   const sec = L.ctx.SECTIONS.find(s => s.song === 17); assert.strictEqual(sec.jam, 16);
 });
-test('A missing song scene name disarms and names the scene; nothing launches', () => {
-  const L = makeLive({ names: { 14: 'CHORUS ONE' } }); assert.strictEqual(L.ctx.S.armed, false);
-  L.ctx.tick(); assert.strictEqual(L.out[4], 'SCENE NOT FOUND: CHORUS 1');
-  start(L, 6); L.adv(100); assert.deepStrictEqual(seq(L), [6]);
+test('A missing song scene name keeps the set armed; the orphan JAM becomes its own section', () => {
+  const L = makeLive({ names: { 14: 'CHORUS ONE' } }); assert.strictEqual(L.ctx.S.armed, true);
+  assert.ok(L.warnings.some(w => w.includes("looks like a JAM") && w.includes('CHORUS 1')));
+  assert.ok(L.ctx.MAP[12] && L.ctx.MAP[12].kind === 'song', 'orphan JAM is a section, not a jam');
+  assert.ok(L.ctx.MAP[14] && L.ctx.SECTIONS[L.ctx.MAP[14].sec].name === 'CHORUS ONE');
 });
 test('A repeated SONG name is its own section, in scene order, with its nearest JAM', () => {
   const L = makeLive({ names: { 16: 'CHORUS 1 JAM', 17: 'CHORUS 1' } }); assert.strictEqual(L.ctx.S.armed, true);
@@ -308,9 +326,34 @@ test('A repeated JAM name in one section becomes an alternative JAM; repeated ig
   const L = makeLive({ names: { 3: 'INTRO JAM', 1: '_FX', 2: '_FX' } }); assert.strictEqual(L.ctx.S.armed, true);
   assert.strictEqual(L.ctx.MAP[3].sec, L.ctx.MAP[6].sec); assert.strictEqual(L.ctx.MAP[5].sec, L.ctx.MAP[6].sec);
 });
-test('A JAM with no SONG scene disarms and names it', () => {
-  const L = makeLive({ names: { 36: 'OUTRO TWO' } }); assert.strictEqual(L.ctx.S.armed, false);
-  L.ctx.tick(); assert.strictEqual(L.out[4], 'SCENE NOT FOUND: OUTRO 2');
+test('Two plain JAMs for one section: the topmost is default and a warning is logged', () => {
+  const L = makeLive({ names: { 3: 'INTRO JAM', 5: 'INTRO JAM' } }); assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.SECTIONS[0].jam, 3);
+  assert.deepStrictEqual(Array.from(L.ctx.SECTIONS[0].jamAlts), [5]);
+  assert.ok(L.warnings.some(w => w.includes('2 plain JAM') && w.includes('INTRO')));
+});
+test('A JAM with no SONG scene becomes its own section instead of disarming', () => {
+  const L = makeLive({ names: { 36: 'OUTRO TWO' } }); assert.strictEqual(L.ctx.S.armed, true);
+  assert.ok(L.warnings.some(w => w.includes("looks like a JAM") && w.includes('OUTRO 2')));
+  assert.strictEqual(L.ctx.MAP[35].kind, 'song');
+});
+test('A band-name JAM with no matching SONG does not disarm the set', () => {
+  const L = makeLive({ names: { 1: 'PEARL JAM', 2: 'STRAWBERRY JAM' } });
+  assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.MAP[1].kind, 'song');
+  assert.strictEqual(L.ctx.MAP[2].kind, 'song');
+  assert.ok(L.warnings.some(w => w.includes('PEARL')));
+});
+test('Accented letters are kept in scene names', () => {
+  const L = makeLive({ names: { 14: 'CAFÉ', 12: 'CAFÉ JAM' } });
+  assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.SECTIONS.find(s => s.song === 14).name, 'CAFÉ');
+  assert.strictEqual(L.ctx.MAP[12].sec, L.ctx.MAP[14].sec);
+  assert.strictEqual(L.ctx.MAP[12].kind, 'jam');
+});
+test('A name made only of accented letters is a section, not a divider', () => {
+  const L = makeLive({ names: { 7: 'ÉÉÉ' } });
+  assert.ok(L.ctx.MAP[7]); assert.strictEqual(L.ctx.MAP[7].kind, 'song');
 });
 test('Brackets and other punctuation are ignored when matching a JAM to its section', () => {
   const L = makeLive({ names: { 3: '', 6: 'INTRO(BUILD)', 5: 'INTRO (BUILD) JAM' } }); assert.strictEqual(L.ctx.S.armed, true);
@@ -321,6 +364,31 @@ test('Brackets and other punctuation are ignored when matching a JAM to its sect
 test('Divider scenes such as * and --- are ignored, even when repeated', () => {
   const L = makeLive({ names: { 1: '*', 2: '*', 4: '---', 9: ' * ' } }); assert.strictEqual(L.ctx.S.armed, true);
   assert.strictEqual(L.ctx.SECTIONS.length, 10);
+});
+test('Symbol divider scenes such as ———, ★ and • • • are ignored', () => {
+  const L = makeLive({ names: { 1: '———', 2: '★', 4: '• • •', 9: '…' } });
+  assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.SECTIONS.length, 10);
+  assert.ok(!L.ctx.MAP[1]); assert.ok(!L.ctx.MAP[2]); assert.ok(!L.ctx.MAP[4]); assert.ok(!L.ctx.MAP[9]);
+});
+test('Typographic dashes and apostrophes match ASCII - and \'', () => {
+  const L = makeLive({ names: { 16: 'VERSE–1-JAM', 17: 'VERSE—1', 14: 'DON’T STOP', 12: "DON'T STOP JAM" } });
+  assert.strictEqual(L.ctx.S.armed, true);
+  const verse = L.ctx.SECTIONS.find(s => s.song === 17); assert.strictEqual(verse.jam, 16);
+  const dont = L.ctx.SECTIONS.find(s => s.song === 14); assert.strictEqual(dont.jam, 12);
+  assert.strictEqual(L.ctx.MAP[16].sec, L.ctx.MAP[17].sec);
+  assert.strictEqual(L.ctx.MAP[12].sec, L.ctx.MAP[14].sec);
+});
+test('An accented letter joined to a digit matches its spaced JAM: CAFÉ2 with CAFÉ-2-JAM', () => {
+  const L = makeLive({ names: { 16: 'CAFÉ-2-JAM', 17: 'CAFÉ2' } }); assert.strictEqual(L.ctx.S.armed, true);
+  const sec = L.ctx.SECTIONS.find(s => s.song === 17); assert.strictEqual(sec.jam, 16);
+  assert.strictEqual(L.ctx.MAP[16].kind, 'jam');
+});
+test('Multiplication and division signs are punctuation, so VERSE × 2 matches VERSE 2', () => {
+  const L = makeLive({ names: { 19: 'VERSE × 2 JAM', 20: 'VERSE ÷ 2', 1: '×' } });
+  assert.strictEqual(L.ctx.S.armed, true);
+  const sec = L.ctx.SECTIONS.find(s => s.song === 20); assert.strictEqual(sec.jam, 19);
+  assert.ok(!L.ctx.MAP[1]);
 });
 test('A section without a JAM stays in the song order', () => {
   const L = makeLive({ names: { 25: '' } }); start(L, 23); L.adv(70);
@@ -355,7 +423,8 @@ test('A [N] tag sets bars and is ignored for matching', () => {
   assert.deepStrictEqual(seq(L), [14, 17]); assert.strictEqual(L.log[1][1], 16);
 });
 test('A set with no sections disarms', () => {
-  const names = {}; for (const k of Object.keys(NAMES)) names[k] = '';
+  // Dividers only: names are non-blank so this is not the empty-at-load retry path.
+  const names = {}; for (const k of Object.keys(NAMES)) names[k] = '---';
   const L = makeLive({ names }); assert.strictEqual(L.ctx.S.armed, false); L.ctx.tick();
   assert.strictEqual(L.out[4], 'NO SECTIONS FOUND');
 });
@@ -778,6 +847,7 @@ test('Device switches: named after the returns, spares hidden, and they work wit
   assert.deepStrictEqual(M.devObj('dmute_0').msgs.text, ['KICK']); assert.strictEqual(M.devObj('dmute_3').hidden, 1);
   assert.deepStrictEqual(M.devObj('dmute_1').msgs.set, [0]); assert.deepStrictEqual(M.devObj('dmute_0').msgs.set, [1]);
   M.ctx.active(0, 0); assert.deepStrictEqual(M.log, [['mute', 0, 1]]);
+  M.ctx.tick();
   assert.deepStrictEqual(M.devObj('dmute_0').msgs.set, [0]); assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), OFFC);
 });
 test('Device switches: after returns move, a press acts on the right return', () => {
@@ -798,11 +868,21 @@ test('Device switches: set the state rather than flip it, so repeats are harmles
 });
 test('Device switches: the window M and the device switch stay in sync both ways', () => {
   const M = MIX(); M.ctx.opened();
-  M.ctx.mute(0); assert.deepStrictEqual(M.devObj('dmute_0').msgs.set, [0]);
-  M.ctx.active(0, 1); assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
+  M.ctx.mute(0); M.ctx.tick(); assert.deepStrictEqual(M.devObj('dmute_0').msgs.set, [0]);
+  M.ctx.active(0, 1); M.ctx.tick(); assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
 });
 test('Device switches: ignored before the device has loaded, e.g. Live restoring saved values', () => {
   const M = MIX(); M.ctx.active(0, 0); assert.deepStrictEqual(M.log, []);
+});
+test('Mute notification does not set dmute_N synchronously, only after deferred tick', () => {
+  const M = MIX(); M.ctx.opened();
+  const initialSet = M.devObj('dmute_0').msgs.set;
+  M.returns[0].mute = 1;
+  M.watchers.filter(w => w._p === 'mute' && w.path === 'live_set return_tracks 0').forEach(w => w.cb(['mute', 1]));
+  assert.deepStrictEqual(M.devObj('dmute_0').msgs.set, initialSet, 'dmute_0 must not be set synchronously in notification');
+  assert.strictEqual(M.ctx.strips[0].muted, true, 'muted state must be recorded');
+  M.ctx.tick();
+  assert.deepStrictEqual(M.devObj('dmute_0').msgs.set, [0], 'dmute_0 must be set after deferred tick');
 });
 test('A rename while stopped rescans by itself', () => {
   const L = makeLive(); assert.strictEqual(L.ctx.MAP[7], undefined);
@@ -817,6 +897,98 @@ test('A rename while playing keeps the running sections and rescans at Stop', ()
 });
 test('A name observer reporting an unchanged name does not rescan', () => {
   const L = makeLive(); const before = L.ctx.MAP; rename(L, 10, 'VERSE 1'); assert.strictEqual(L.ctx.MAP, before);
+});
+test('After a rename rescan at Stop, status keeps the scan warning count', () => {
+  const L = makeLive({ lens: { 10: 16 } }); start(L, 10); L.adv(1);
+  rename(L, 1, 'LONELY SECTION');
+  assert.strictEqual(L.out[4], 'Scene renamed: updates at Stop');
+  L.stop();
+  assert.ok(L.ctx.S.warnings > 0, 'rescan should produce warnings');
+  assert.ok(L.out[4].includes('warning'), 'status must keep warning count, not Stopped');
+  L.ctx.tick();
+  assert.ok(L.out[4].includes('warning'), 'a later stopped tick must not overwrite with Stopped');
+});
+test('Songs in one set flow into each other: last section of song 1 advances into song 2', () => {
+  // Documents current behaviour for Alex: next-section logic ignores SONG: titles.
+  const L = makeLive({
+    names: { 1: 'SONG: FIRST', 18: 'SONG: SECOND', 17: 'VERSE INTERLUDE' },
+    lens: { 17: 16, 20: 16 }
+  });
+  start(L, 17); L.adv(1); assert.strictEqual(L.out[6], 'FIRST');
+  L.adv(16); assert.deepStrictEqual(seq(L), [17, 20]);
+  assert.strictEqual(L.out[6], 'SECOND', 'title changes, but playback continues across the song boundary');
+});
+test('REPEAT while device off is held and fires once re-enabled', () => {
+  // Documents current behaviour: same as TOGGLE holding a request across DEVICE OFF.
+  const L = makeLive({ lens: { 14: 16 } }); start(L, 14); L.ctx.enabled(0); L.adv(1); L.ctx.prev();
+  assert.strictEqual(L.ctx.S.restart, true); L.adv(20); assert.deepStrictEqual(seq(L), [14]);
+  L.ctx.enabled(1); L.adv(16); assert.deepStrictEqual(seq(L), [14, 14]);
+});
+test('Scan retry: all scenes unnamed, retries stop after 5 attempts then NO SECTIONS FOUND', () => {
+  const L = makeLive({ replaceNames: true, names: {} });
+  assert.strictEqual(L.ctx.S.armed, false, 'initial scan should defer');
+  assert.ok(L.ctx.S.scanRetry > 0, 'should schedule retry');
+  for (let i = 0; i < 10; i++) {
+    L.ms += 110;
+    L.ctx.tick();
+    if (L.ctx.S.scanRetry === 0) break;
+  }
+  assert.strictEqual(L.ctx.S.armed, false);
+  assert.strictEqual(L.ctx.S.scanRetryCount, 0);
+  L.ctx.tick();
+  assert.strictEqual(L.out[4], 'NO SECTIONS FOUND');
+});
+test('Scan retry: names arrive on later retry, scan succeeds with no false warnings', () => {
+  const L = makeLive({ replaceNames: true, names: {} });
+  assert.strictEqual(L.ctx.S.armed, false);
+  assert.ok(L.ctx.S.scanRetry > 0);
+  const initialWarnings = L.warnings.length;
+  L.ms += 110; L.ctx.tick();
+  L.ms += 110; L.names = Object.assign({}, NAMES); L.ctx.tick();
+  assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.warnings.length, initialWarnings);
+});
+test('Scan retry: deferral scheduled once, retry fires from tick', () => {
+  const L = makeLive({ replaceNames: true, names: {} });
+  assert.strictEqual(L.ctx.S.armed, false);
+  assert.ok(L.ctx.S.scanRetry > 0);
+  assert.strictEqual(L.ctx.S.scanRetryCount, 1);
+  const pre = L.ctx.S.scanRetryCount;
+  L.ms += 110; L.ctx.tick();
+  assert.ok(L.ctx.S.scanRetryCount > pre || L.ctx.S.scanRetryCount === 0);
+});
+test('Patcher: mixer tick runs from device load via in_cmd, not window open', () => {
+  const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
+  const i = raw.indexOf('ptch');
+  const len = raw.readUInt32LE(i + 4);
+  const patcher = JSON.parse(raw.slice(i + 8, i + 8 + len).toString('utf8').replace(/\0+$/, '')).patcher;
+  const win = patcher.boxes.find(b => b.box.id === 'big').box.patcher;
+  const wires = src => win.lines.filter(l => l.patchline.source[0] === src).map(l => l.patchline.destination[0]);
+  const chain = [
+    ['in_cmd', 'sel_tick_init'],
+    ['sel_tick_init', 'm_tick_on'],
+    ['m_tick_on', 'tick_metro'],
+    ['tick_metro', 'tick_defer'],
+    ['tick_defer', 'm_tick'],
+    ['m_tick', 'mix_js']
+  ];
+  assert.ok(!wires('in_cmd').includes('m_tick_on'), 'in_cmd must not bang m_tick_on on every mixer command');
+  for (const [src, dst] of chain) {
+    assert.ok(wires(src).includes(dst), src + ' must wire to ' + dst + ', found: ' + wires(src).join(', '));
+  }
+});
+test('Patcher: command buttons use transition 0 (press only)', () => {
+  const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
+  const i = raw.indexOf('ptch');
+  const len = raw.readUInt32LE(i + 4);
+  const patcher = JSON.parse(raw.slice(i + 8, i + 8 + len).toString('utf8').replace(/\0+$/, '')).patcher;
+  const boxes = [];
+  const walk = p => { for (const b of p.boxes) { boxes.push(b.box); if (b.box.patcher) walk(b.box.patcher); } };
+  walk(patcher);
+  const byId = id => boxes.find(b => b.id === id);
+  for (const id of ['b_toggle', 'b_prev', 'b_song', 'b_jam', 'b_cancel', 'b_next']) {
+    assert.strictEqual(byId(id).transition, 0, id + ' must bang on 0→1 only');
+  }
 });
 test('Lamp and repeat buttons are labelled LOOP and REPEAT on the window and the device', () => {
   const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));

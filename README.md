@@ -22,7 +22,7 @@ The router builds its section list from scene names at load and on RESCAN; there
 | `SONG: SUPERFLY` | Sets the displayed song title for the sections below it. Never launched |
 | `_VOX SAMPLES` | Ignored: a leading `_` keeps a scene out of the song order |
 
-Every named scene without a leading `_` is a section, so prefix sample, FX and other non-section scenes with `_`. Blank scenes and dividers with no letters or digits (`*`, `---`) are ignored. In a section with no JAM, a LOOP press is refused with `No JAM for this section`. Names may repeat: every SONG scene is its own section, so a copied `CHORUS 1` plays again in its place in scene order. Each JAM belongs to the nearest SONG scene with its name, the one below on a tie, so keep a JAM next to its SONG scene. A JAM with no SONG scene of that name disarms the router and names the problem scene.
+Every named scene without a leading `_` is a section, so prefix sample, FX and other non-section scenes with `_`. Blank scenes and dividers with no letters or digits (`*`, `---`) are ignored. In a section with no JAM, a LOOP press is refused with `No JAM for this section`. Names may repeat: every SONG scene is its own section, so a copied `CHORUS 1` plays again in its place in scene order. Each JAM belongs to the nearest SONG scene with its name, the one below on a tie, so keep a JAM next to its SONG scene. A JAM with no SONG scene of that name (for example `PEARL JAM`) is treated as its own section and logged as a warning, rather than disarming the router.
 
 ## How it works
 1. Each section's length is in beats, counted from the bar line where it launched.

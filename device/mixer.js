@@ -31,7 +31,7 @@ var GROUPS = [
 var api = null;
 var tracksWatcher = null;
 var returnsWatcher = null;
-var strips = []; // one per return: { name, kids, muted, volume, sent, dragUntil, watcher, volWatcher }
+var strips = []; // one per return: { name, kids, muted, volume, sent, dragUntil, watcher, volWatcher, muteDirty }
 var curScene = 0;
 var ready = false;
 var dirty = false;
@@ -86,13 +86,16 @@ function paint(o, color, text) {
 	o.message("activebgcolor", color[0], color[1], color[2], color[3]);
 	o.message("activetextcolor", text[0], text[1], text[2], text[3]);
 }
-function paintMute(i) {
+function paintMute(i, updateDevice) {
 	var muted = strips[i].muted;
 	paint(box("mute_" + i), muted ? COLOR_OFF : COLOR_ACTIVE, muted ? TEXT_OFF : TEXT_ON);
 	// The device button is an on/off switch whose value is "return active". "set" changes it
 	// without output, so mirroring Live's state can't send a command back.
-	var dev = deviceButton(i);
-	if (dev) dev.message("set", muted ? 0 : 1);
+	// Only update the device button when explicitly requested (not from observer callbacks).
+	if (updateDevice) {
+		var dev = deviceButton(i);
+		if (dev) dev.message("set", muted ? 0 : 1);
+	}
 }
 
 function unwatch() {
@@ -105,10 +108,12 @@ function unwatch() {
 
 function makeMuteCallback(i) {
 	return function (args) {
-		// A UI update only: Live forbids changing the set from a notification.
+		// Record state only: Live forbids changing the set from a notification.
+		// The deferred tick applies the parameter update.
 		if (args && args[0] === "mute" && strips[i]) {
 			strips[i].muted = !!args[1];
-			paintMute(i);
+			strips[i].muteDirty = true;
+			paintMute(i, false);
 			paintGroups();
 		}
 	};
@@ -234,7 +239,7 @@ function build() {
 	for (r = 0; r < count; r++) {
 		var name = returnName(r);
 		strips.push({ name: name, kids: byName[name.toLowerCase()] || [], muted: false,
-			volume: null, sent: null, dragUntil: 0, watcher: null, volWatcher: null });
+			volume: null, sent: null, dragUntil: 0, watcher: null, volWatcher: null, muteDirty: false });
 	}
 	trackIds = setIds();
 	var nameWidth = stripWidth(strips.length);
@@ -258,7 +263,7 @@ function build() {
 		showVolume(s);
 		strips[s].volWatcher = new LiveAPI(makeVolCallback(s), volPath(s));
 		strips[s].volWatcher.property = "value";
-		paintMute(s);
+		paintMute(s, true);
 	}
 	paintGroups();
 	if (!strips.length) setStatus("No return tracks found");
@@ -359,6 +364,18 @@ function refresh() {
 	if (!dirty) return;
 	dirty = false;
 	if (setIds() !== trackIds) build();
+}
+
+// Runs in a deferred context, even when the window is closed, to apply pending parameter updates.
+function tick() {
+	if (!ready) return;
+	for (var i = 0; i < strips.length; i++) {
+		if (strips[i].muteDirty) {
+			strips[i].muteDirty = false;
+			var dev = deviceButton(i);
+			if (dev) dev.message("set", strips[i].muted ? 0 : 1);
+		}
+	}
 }
 
 // Picks up added or moved tracks, and only while the window is visible.
