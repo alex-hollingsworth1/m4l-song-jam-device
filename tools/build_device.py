@@ -315,12 +315,15 @@ def big_view():
     obj("mix_js", "js mixer.js", 1, 1, 1210, 190)
     msg("m_opened", "opened", 1210, 60)
     # Deferred tick for parameter updates, starts once from device load via in_cmd.
-    # Parent's live.thisdevice sends init to in_cmd, which starts the tick metro.
+    # Parent's live.thisdevice sends init to in_cmd. sel init ignores later mixer
+    # commands (active, vol, …) so they do not restart the tick metro.
+    obj("sel_tick_init", "sel init", 1, 2, 1380, 35, ["bang", ""])
     msg("m_tick_on", "1", 1380, 60)
     obj("tick_metro", "metro 50", 2, 1, 1380, 85, ["bang"])
     obj("tick_defer", "deferlow", 1, 1, 1380, 115)
     msg("m_tick", "tick", 1380, 145)
-    wire("in_cmd", "m_tick_on")
+    wire("in_cmd", "sel_tick_init")
+    wire("sel_tick_init", "m_tick_on")
     wire("m_tick_on", "tick_metro")
     wire("tick_metro", "tick_defer")
     wire("tick_defer", "m_tick")

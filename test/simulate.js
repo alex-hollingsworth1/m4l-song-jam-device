@@ -365,6 +365,20 @@ test('Divider scenes such as * and --- are ignored, even when repeated', () => {
   const L = makeLive({ names: { 1: '*', 2: '*', 4: '---', 9: ' * ' } }); assert.strictEqual(L.ctx.S.armed, true);
   assert.strictEqual(L.ctx.SECTIONS.length, 10);
 });
+test('Symbol divider scenes such as ———, ★ and • • • are ignored', () => {
+  const L = makeLive({ names: { 1: '———', 2: '★', 4: '• • •', 9: '…' } });
+  assert.strictEqual(L.ctx.S.armed, true);
+  assert.strictEqual(L.ctx.SECTIONS.length, 10);
+  assert.ok(!L.ctx.MAP[1]); assert.ok(!L.ctx.MAP[2]); assert.ok(!L.ctx.MAP[4]); assert.ok(!L.ctx.MAP[9]);
+});
+test('Typographic dashes and apostrophes match ASCII - and \'', () => {
+  const L = makeLive({ names: { 16: 'VERSE–1-JAM', 17: 'VERSE—1', 14: 'DON’T STOP', 12: "DON'T STOP JAM" } });
+  assert.strictEqual(L.ctx.S.armed, true);
+  const verse = L.ctx.SECTIONS.find(s => s.song === 17); assert.strictEqual(verse.jam, 16);
+  const dont = L.ctx.SECTIONS.find(s => s.song === 14); assert.strictEqual(dont.jam, 12);
+  assert.strictEqual(L.ctx.MAP[16].sec, L.ctx.MAP[17].sec);
+  assert.strictEqual(L.ctx.MAP[12].sec, L.ctx.MAP[14].sec);
+});
 test('A section without a JAM stays in the song order', () => {
   const L = makeLive({ names: { 25: '' } }); start(L, 23); L.adv(70);
   assert.deepStrictEqual(seq(L), [23, 26, 30]);
@@ -940,12 +954,14 @@ test('Patcher: mixer tick runs from device load via in_cmd, not window open', ()
   const win = patcher.boxes.find(b => b.box.id === 'big').box.patcher;
   const wires = src => win.lines.filter(l => l.patchline.source[0] === src).map(l => l.patchline.destination[0]);
   const chain = [
-    ['in_cmd', 'm_tick_on'],
+    ['in_cmd', 'sel_tick_init'],
+    ['sel_tick_init', 'm_tick_on'],
     ['m_tick_on', 'tick_metro'],
     ['tick_metro', 'tick_defer'],
     ['tick_defer', 'm_tick'],
     ['m_tick', 'mix_js']
   ];
+  assert.ok(!wires('in_cmd').includes('m_tick_on'), 'in_cmd must not bang m_tick_on on every mixer command');
   for (const [src, dst] of chain) {
     assert.ok(wires(src).includes(dst), src + ' must wire to ' + dst + ', found: ' + wires(src).join(', '));
   }

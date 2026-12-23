@@ -30,7 +30,7 @@ setoutletassist(7, "current scene number, for the mixer");
 //   <NAME> JAM <extra>  an alternative JAM, e.g. "CHORUS-3-JAM-DRUM-AND-BASS". Launch it by hand
 //                       and the router follows it. With no plain <NAME> JAM, the topmost is default.
 //   _<anything>         ignored, e.g. "_VOX SAMPLES". Use it for scenes that aren't sections.
-// Blank names, dividers with no letters or digits ("*", "---") and the title scene are ignored too.
+// Blank names, dividers with no letters or digits ("*", "---", "———", "★") and the title scene are ignored too.
 // Names may repeat: every SONG scene is its own section in scene order, and each JAM belongs to
 // the nearest SONG scene with its name (the one below on a tie). A JAM with no SONG scene of
 // that name is treated as its own section (so names like "PEARL JAM" do not disarm the set).
@@ -169,11 +169,16 @@ function scanScene(n, trackCount, kind, name, explicitBars, bar) {
 function cleanName(x) {
 	return String(x).replace(/^[\s"]+|[\s"]+$/g, "");
 }
-// Upper case, with every run of spaces and punctuation folded into one space, and a space
-// between ASCII letters and digits, so "TRANSITION1" and "TRANSITION-1" are the same name.
-// Non-ASCII letters are kept (CAFÉ stays CAFÉ); only punctuation and whitespace are stripped.
+// Upper case, with every run of spaces, punctuation and symbols folded into one space, and a
+// space between ASCII letters and digits, so "TRANSITION1" and "TRANSITION-1" are the same name.
+// Typographic dashes and apostrophes become ASCII - and ' first, so "VERSE–1" matches "VERSE-1".
+// Accented Latin letters are kept (CAFÉ stays CAFÉ). Symbol-only names such as "———", "★" and
+// "• • •" become empty and are ignored as dividers. The character class stays ES5 (no \p{L}).
 function normName(x) {
-	return cleanName(x).toUpperCase().replace(/[\s!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~]+/g, " ")
+	return cleanName(x).toUpperCase()
+		.replace(/[\u2012\u2013\u2014\u2015\u2212]/g, "-")
+		.replace(/[\u2018\u2019\u201B\u02BC\u2032]/g, "'")
+		.replace(/[^A-Z0-9\u00C0-\u024F\u1E00-\u1EFF]+/g, " ")
 		.replace(/([A-Z])(?=[0-9])|([0-9])(?=[A-Z])/g, "$1$2 ").replace(/^ | $/g, "");
 }
 // The title from a scene name, or null if the name doesn't carry the tag.
