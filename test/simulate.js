@@ -379,6 +379,17 @@ test('Typographic dashes and apostrophes match ASCII - and \'', () => {
   assert.strictEqual(L.ctx.MAP[16].sec, L.ctx.MAP[17].sec);
   assert.strictEqual(L.ctx.MAP[12].sec, L.ctx.MAP[14].sec);
 });
+test('An accented letter joined to a digit matches its spaced JAM: CAFÉ2 with CAFÉ-2-JAM', () => {
+  const L = makeLive({ names: { 16: 'CAFÉ-2-JAM', 17: 'CAFÉ2' } }); assert.strictEqual(L.ctx.S.armed, true);
+  const sec = L.ctx.SECTIONS.find(s => s.song === 17); assert.strictEqual(sec.jam, 16);
+  assert.strictEqual(L.ctx.MAP[16].kind, 'jam');
+});
+test('Multiplication and division signs are punctuation, so VERSE × 2 matches VERSE 2', () => {
+  const L = makeLive({ names: { 19: 'VERSE × 2 JAM', 20: 'VERSE ÷ 2', 1: '×' } });
+  assert.strictEqual(L.ctx.S.armed, true);
+  const sec = L.ctx.SECTIONS.find(s => s.song === 20); assert.strictEqual(sec.jam, 19);
+  assert.ok(!L.ctx.MAP[1]);
+});
 test('A section without a JAM stays in the song order', () => {
   const L = makeLive({ names: { 25: '' } }); start(L, 23); L.adv(70);
   assert.deepStrictEqual(seq(L), [23, 26, 30]);

@@ -170,16 +170,18 @@ function cleanName(x) {
 	return String(x).replace(/^[\s"]+|[\s"]+$/g, "");
 }
 // Upper case, with every run of spaces, punctuation and symbols folded into one space, and a
-// space between ASCII letters and digits, so "TRANSITION1" and "TRANSITION-1" are the same name.
-// Typographic dashes and apostrophes become ASCII - and ' first, so "VERSE–1" matches "VERSE-1".
-// Accented Latin letters are kept (CAFÉ stays CAFÉ). Symbol-only names such as "———", "★" and
-// "• • •" become empty and are ignored as dividers. The character class stays ES5 (no \p{L}).
+// space between letters and digits, so "TRANSITION1", "TRANSITION-1" and "CAFÉ2" are the same
+// name as their spaced forms. Typographic dashes and apostrophes become ASCII - and ' first,
+// so "VERSE–1" matches "VERSE-1". Accented Latin letters are kept (CAFÉ stays CAFÉ). × and ÷
+// sit inside Latin-1 but are symbols, so they are stripped. Symbol-only names such as "———",
+// "★" and "• • •" become empty and are ignored as dividers. Classes stay ES5 (no \p{L}).
 function normName(x) {
 	return cleanName(x).toUpperCase()
 		.replace(/[\u2012\u2013\u2014\u2015\u2212]/g, "-")
 		.replace(/[\u2018\u2019\u201B\u02BC\u2032]/g, "'")
-		.replace(/[^A-Z0-9\u00C0-\u024F\u1E00-\u1EFF]+/g, " ")
-		.replace(/([A-Z])(?=[0-9])|([0-9])(?=[A-Z])/g, "$1$2 ").replace(/^ | $/g, "");
+		.replace(/[^A-Z0-9\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF]+/g, " ")
+		.replace(/([A-Z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF])(?=[0-9])|([0-9])(?=[A-Z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF])/g, "$1$2 ")
+		.replace(/^ | $/g, "");
 }
 // The title from a scene name, or null if the name doesn't carry the tag.
 function titleFrom(name) {
