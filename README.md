@@ -4,9 +4,8 @@ Quantised SONG/JAM scene router. It works in any set whose scenes follow the nam
 
 ## Files
 - `device/SongJamRouter.amxd`: the device (MIDI effect)
-- `device/big_window.js`: scales the large window and mixer contents. It has no Live API access
-- `device/mixer.js`: the mixer window's logic
-- `device/icon_play.svg`, `device/icon_stop.svg`, `device/icon_restart.svg`: button icons
+- `device/big_window.js`: scales the main window's contents. It has no Live API access
+- `device/mixer.js`: the mixer's logic (lower half of the main window, and the device's return switches)
 - `device/song_jam_router.js`: the router's logic. The naming rules are described at the top
 - `tools/build_device.py`: regenerates the `.amxd`. Only needed to change the patch layout
 - `test/simulate.js`: logic tests against a fake Live
@@ -23,7 +22,7 @@ The router builds its section list from scene names at load and on RESCAN; there
 | `SONG: SUPERFLY` | Sets the displayed song title for the sections below it. Never launched |
 | `_VOX SAMPLES` | Ignored: a leading `_` keeps a scene out of the song order |
 
-Every named scene without a leading `_` is a section, so prefix sample, FX and other non-section scenes with `_`. Blank scenes and dividers with no letters or digits (`*`, `---`) are ignored. In a section with no JAM, a JAM press is refused with `No JAM for this section`. Names may repeat: every SONG scene is its own section, so a copied `CHORUS 1` plays again in its place in scene order. Each JAM belongs to the nearest SONG scene with its name, the one below on a tie, so keep a JAM next to its SONG scene. A JAM with no SONG scene of that name (for example `PEARL JAM`) is treated as its own section and logged as a warning, rather than disarming the router.
+Every named scene without a leading `_` is a section, so prefix sample, FX and other non-section scenes with `_`. Blank scenes and dividers with no letters or digits (`*`, `---`) are ignored. In a section with no JAM, a LOOP press is refused with `No JAM for this section`. Names may repeat: every SONG scene is its own section, so a copied `CHORUS 1` plays again in its place in scene order. Each JAM belongs to the nearest SONG scene with its name, the one below on a tie, so keep a JAM next to its SONG scene. A JAM with no SONG scene of that name (for example `PEARL JAM`) is treated as its own section and logged as a warning, rather than disarming the router.
 
 ## How it works
 1. Each section's length is in beats, counted from the bar line where it launched.
@@ -51,9 +50,9 @@ Nothing touches the current clips until that fire, so a mode change can't restar
 - **Scene names.** Sections come from the naming rules above. Any change to the scene list disarms the router until you stop and press RESCAN, or undo. A rename rescans by itself when stopped; while playing, the status shows `Scene renamed: updates at Stop` and the rescan happens at Stop. A scene that should be ignored but lacks the `_` becomes a section, so check the console's section list.
 
 ## Install
-1. Copy `device/SongJamRouter.amxd`, `device/song_jam_router.js`, `device/big_window.js`, `device/mixer.js`, `device/icon_play.svg`, `device/icon_stop.svg` **and** `device/icon_restart.svg` into one folder in your User Library.
+1. Copy `device/SongJamRouter.amxd`, `device/song_jam_router.js`, `device/big_window.js`, `device/mixer.js` and `device/fader.js` into one folder in your User Library.
 2. Drag the device onto a MIDI track. It passes MIDI through unchanged, so any spare MIDI track is fine, but don't put it on a track you might delete.
-3. Click the device's Edit button, click **Freeze** in the Max toolbar, and save. This embeds all the JS and icon files, so the device no longer needs them separately.
+3. Click the device's Edit button, click **Freeze** in the Max toolbar, and save. This embeds the JS files, so the device no longer needs them separately.
 4. In the Max editor window, open Window > Max Console and read the scan table: `ROUTER song INTRO | scene 4 'INTRO' | 16 bars (auto) | n clips`. Check that every scene name and bar count is right, and clear every `ROUTER WARN`.
 5. To change lengths, add or edit a `[N]` tag in the scene name. It takes effect when the transport is stopped.
 
@@ -62,7 +61,7 @@ The device sets Global Quantization to 1 Bar on load, and again before any launc
 ## MIDI mapping
 1. Press Cmd+M.
 2. Click **TOGGLE**, press your controller button, then press Cmd+M again.
-3. Do the same for SONG, JAM, CANCEL, RESTART and NEXT if you want them. SONG and JAM select a mode directly, so pressing one twice changes nothing.
+3. Do the same for SONG, LOOP, CANCEL, REPEAT and NEXT if you want them. SONG and LOOP select a mode directly, so pressing one twice changes nothing.
 
 TOGGLE is a press-to-trigger button, so the device always holds the true state and a pedal can't drift out of sync with it. Use a **momentary** pedal or a note. A latching pedal only triggers on every second press, because only its "on" value registers.
 
@@ -72,30 +71,31 @@ Name any scene `SONG: <title>`, and the device and large window show the title. 
 ## Lamps and window
 - The current mode's lamp is lit solid. A requested mode blinks until it launches, then goes solid and the old one goes dark.
 - Lamp colours are the most common scene colour across the song and JAM scenes, read at scan and printed to the Max Console as `ROUTER lamp colours`. To set them by hand, use `SONG_COLOR` / `JAM_COLOR` in the JS.
-- **OPEN WINDOW** opens a large always-on-top window with the same information, plus SONG, JAM, CANCEL, RESTART and NEXT. MIDI mapping is done on the device's buttons, and these also drive the window.
+- **OPEN WINDOW** opens one large always-on-top window: the router on top (title, SONG, LOOP, Section, Next, Bars left, CANCEL, REPEAT, NEXT) and the mixer below it. MIDI mapping is done on the device's buttons, and these also drive the window.
 - **Resizing:** drag the window's edge and the contents scale to fit, including text size. Live fixes the device strip's height, so only the large window resizes.
 
 ## Mixer
-**MIXER** on the device opens a window with one strip per top-level group track, up to 12. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the groups once when the device loads, so the mute buttons work without opening the window.
+The lower half of the main window has one strip per return track, up to 12, named after the return without its send letter ("A - KICK" shows as "KICK"). The name sits above an M button, with a fader beside them. The fader sets that return's volume in Live, in steel blue so it stays distinct from the yellow mute button, and M mutes the return. Volume and mute are separate. The strips come from the running set through the Live API, so there's nothing to configure. `mixer.js` is separate from the router and receives only the current scene number. It reads the tracks once when the device loads, so the mute buttons work without opening the window. The faders are drawn in the window, so they are not MIDI-mappable. A drag follows the mouse, a double-click returns that return to its default volume (0 dB), and moving the fader in Live moves the window one.
 
-| Button | What it does |
+| Control | What it does |
 |---|---|
-| **PLAY** (triangle) | Launches the group's clips from the current section's scene, at the next bar line. Empty slots are skipped. Green while the group is playing |
-| **STOP** (square) | Stops the clips on every track in the group |
-| **M** | Mutes the group track. Yellow while playing, grey while muted |
+| **M** | Mutes the return track. Yellow while playing, grey while muted |
+| **Fader** | Sets the return track's volume. 25px wide, steel blue so it stays distinct from the yellow M. Drag follows the mouse. Double-click resets it to the return's default, 0 dB. Follows the fader in Live, including automation |
+| **UNMUTE ALL** | Unmutes every return track in the mixer. Also in the device view, under the switches, where it can be MIDI-mapped |
+| **DRUMS, BASS, MUS, VOX** | A 2×2 block to the right of LOOP, level with SONG and LOOP. DRUMS and BASS on top, MUS and VOX below. Each mutes or unmutes a group of returns by name. Yellow while any return in the group is open, grey when all of them are muted |
 
-- **MIDI mapping mutes:** the device view has an on/off switch per group, named after it, beside the main controls. Map these with Cmd+M, because Live can't map controls in a separate window. Yellow means the group is playing and grey means muted, like Live's track activators. One press of a note or button flips it, and the switches stay in sync with the window's M buttons and work with the window closed. Each mapping follows a strip position, not a group, so if you add, remove or reorder groups, check your mappings.
-- **Window:** it sizes itself to the number of groups, and scales when you resize it. A size you've chosen stays until the number of groups changes. Reopening it refreshes track names.
-- **Mid-section changes:** use M. PLAY starts clips from their beginning, so a group started mid-section can be out of phase until the next scene launch.
-- **STOP is temporary:** the next scene launch brings the group's clips back. The docs don't say whether STOP waits for Global Quantization, so it may cut immediately.
-- **M persists:** it stays on through scene changes and is saved with the set, so a forgotten mute silently kills that group.
-- **Stopping every group:** the router sees nothing playing at the next boundary and returns to waiting, so you'd need to launch a scene.
+- **MIDI mapping mutes:** the device view has an on/off switch per return track, named after it, beside the main controls. Map these with Cmd+M, because Live can't map controls in a separate window. Yellow means the return is playing and grey means muted, like Live's track activators. One press of a note or button flips it, and the switches stay in sync with the window's M buttons and work with the window closed. Each mapping follows a position, not a return track, so if you add, remove or reorder returns, check your mappings.
+- **Layout:** the strips share the mixer's width, up to a maximum strip width, centred. The name uses the strip's width. M sits under the name, to the left of a 25px fader. The window's size never changes by itself; it scales when you resize it. Reopening it refreshes track names.
+- **Group mutes:** DRUMS is KICK, SNARE, PERC and CYMBALS. BASS is BASS. MUS is KEYS, SYNTHS, GTR, STRINGS + BRASS and FX. VOX is LV and BV. Names ignore case and the return's send letter, so "A - KICK" is in DRUMS. Every return of that name is included. One press mutes every open return in the group. The next press, once they are all muted, opens them again. A missing name is skipped. The status line names missing returns when the device loads, cut short if the line would run into UNMUTE ALL, including after the window is resized, and again if you press a group that has none of its returns. A long song title is cut to the title line. These buttons are in the window, so they are not MIDI-mapped. M and UNMUTE ALL still change the same return mutes, and the group buttons follow.
+- **Unmatched returns:** the mixer's status line lists returns with no audio track of the same name.
+- **Mutes persist:** they stay on through scene changes and are saved with the set, so a forgotten mute silently kills that return.
+- **Stopping every track:** the router sees nothing playing at the next boundary and returns to waiting, so you'd need to launch a scene.
 
 ## Behaviour decisions
 - **Toggle press:** requests the other mode. A second press before the boundary cancels it, as does CANCEL.
 - **Too-late presses:** once the launch has fired (last beat or so), it can't be recalled. A toggle press then applies to the incoming section and shows `LOCKED: X, then switch`. A press within 0.15 s of a JAM boundary waits one more loop rather than risk landing a bar late.
 - **NEXT:** launches the next green scene at the next bar line. It's ignored if a launch is already locked.
-- **RESTART** (bar-and-triangle icon, beside NEXT): plays the current section again when it ends, instead of moving on, with its full count. It shows as `(repeat)` under Next, and a second press cancels it. It's used up by that one repeat. The most recent press wins between RESTART and SONG or JAM. In a JAM it relaunches the JAM at the end of its loop, which normally sounds the same as letting it loop. After a launch is locked, a press shows `Too late: launch already locked`.
+- **REPEAT** (beside NEXT): plays the current section again when it ends, instead of moving on, with its full count. It shows as `(repeat)` under Next, and a second press cancels it. It's used up by that one repeat. The most recent press wins between REPEAT and SONG or LOOP. In a JAM it relaunches the JAM at the end of its loop, which normally sounds the same as letting it loop. After a launch is locked, a press shows `Too late: launch already locked`.
 - **END:** `OUTRO 2` keeps playing and looping; the router doesn't stop anything. The final stop is yours. SONG is refused from `OUTRO-2-JAM` because there's no next section, so it stays in JAM.
 - **Stop:** clears everything. Nothing fires until a mapped scene is launched. Pressing Play with clips resuming gives a best-guess sync with a warning.
 - **Manual launches:** launching a mapped scene is followed. A `_` scene is ignored and the song clock keeps running. Launching individual clips is not tracked.
@@ -108,16 +108,16 @@ Use a copy of the set, with a click on or audible clips, and the Max Console ope
 1. **Quantised launch.** Launch `INTRO`. Let it advance to `VERSE 1`. The launch must land exactly on the bar line that ends the section, with no flam or early entry.
 2. **Bar count.** After test 1, watch Bars count down and confirm Section/Next change exactly at the launch. If Next stays on `LOCKED`, or the status says `Launch unconfirmed`, `is_triggered` isn't behaving as assumed.
 3. **Start from stopped.** Stop. Launch `INTRO` from stopped and confirm the display follows. Repeat with Play.
-4. **SONG > JAM > SONG.** In `CHORUS 1`, press mid-section. It must finish the section, go to `CHORUS-1-JAM`, and loop at least twice with no re-launch. Press again; it must finish the loop and go to `VERSE INTERLUDE`, then auto-advance.
+4. **SONG > LOOP > SONG.** In `CHORUS 1`, press mid-section. It must finish the section, go to `CHORUS-1-JAM`, and loop at least twice with no re-launch. Press again; it must finish the loop and go to `VERSE INTERLUDE`, then auto-advance.
 5. **Change of mind.** Press twice, and press then CANCEL. It should carry on as if nothing happened.
 6. **Late press.** Press on the last beat of a green section (after `LOCKED`) and confirm the next section follows `then switch`. Press at the very end of a JAM loop.
-7. **Manual.** Launch a mapped scene, a `_` scene and `CHORUS-3-JAM-DRUM-AND-BASS` by hand during playback. Press NEXT and RESTART repeatedly.
+7. **Manual.** Launch a mapped scene, a `_` scene and `CHORUS-3-JAM-DRUM-AND-BASS` by hand during playback. Press NEXT and REPEAT repeatedly.
 8. **Stops.** Stop mid-section, and try Stop All Clips.
 9. **Set changes.** Insert a scene (status must show `SCENES CHANGED`), undo, then RESCAN. Also load a different set and reopen this one.
 10. **Mapping.** Test your actual pedal: one action per press, including holding it down.
 11. **Lamps and window.** Confirm the lamp colours match the clips, that blinking works, and that the window stays on top and clicks work. Resize it small, large, tall and wide, including during playback, and confirm buttons still click and a transition still lands on time. Close and reopen it mid-song and confirm it shows current values and the transition still lands on time.
-12. **Mixer.** Open it and confirm one strip per group, centred names, the icons and no blank space on the right. During playback, try M, then STOP (note whether it waits for the bar line), then PLAY (listen for whether it's in time). Confirm a scene launch brings a stopped group back, and that a transition still lands on time with the window open.
-13. **Full run.** Play the whole song at gig tempo with your audio interface and any other devices running, using JAM on at least three sections. Then save the set, reopen it, and run it again.
+12. **Mixer.** Open the window and confirm one strip per return, the name above M, and no play or stop buttons. Try 1, 3 and 12 returns: strips stay centred and nothing overlaps the router. Drag a fader and confirm the return's volume in Live follows while you drag, and that moving the Live fader moves the window one. Confirm the two rounded panels sit behind the controls and don't block clicks. During playback, try a return mute, and confirm a transition still lands on time with the window open.
+13. **Full run.** Play the whole song at gig tempo with your audio interface and any other devices running, using LOOP on at least three sections. Then save the set, reopen it, and run it again.
 
 ## Limitations
 - `OUTRO 2` and `OUTRO-2-JAM` are 42 beats, or 10.5 bars in 4/4, so the scan warns about them. A switch between them lands on the bar line after the 10.5-bar point.

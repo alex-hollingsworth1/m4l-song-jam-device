@@ -47,7 +47,7 @@ var LEAD_SECONDS = 0.5;    // fire at least this long before the boundary (and >
 var MARGIN_SECONDS = 0.15; // a request closer to the boundary than this waits a cycle
 var QUANT_1_BAR = 4;       // Song.clip_trigger_quantization value for 1 Bar
 // Long enough that a pedal release or a second MIDI edge from a held note does not
-// cancel TOGGLE / RESTART. A deliberate second press after this window still cancels.
+// cancel TOGGLE / REPEAT. A deliberate second press after this window still cancels.
 var DEBOUNCE_MS = 300;
 // Lamp colours. Default "" = the most common scene colour across the song / JAM scenes.
 // To override, use a hex string such as "FF39D4".
@@ -182,6 +182,49 @@ function titleFrom(name) {
 	if (c.substring(0, TITLE_TAG.length).toUpperCase() !== TITLE_TAG.toUpperCase()) return null;
 	return cleanName(c.substring(TITLE_TAG.length));
 }
+// The title is a comment, so it does not clip. 936px at 40pt is the title box, the full
+// card width above SONG and LOOP. Widths are the 12pt guesses from mixer.js, scaled up.
+var TITLE_W = 936, TITLE_PT = 40;
+function titleGlyph(cp) {
+	var w = 10;
+	if (cp === 0x20) w = 4;
+	else if (cp === 0x4D || cp === 0x57 || cp === 0x6D || cp === 0x77) w = 11;
+	else if (cp >= 0x1100 && (cp <= 0x115F || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) ||
+		(cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE10 && cp <= 0xFE19) || (cp >= 0xFE30 && cp <= 0xFE6F) ||
+		(cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) || cp >= 0x10000)) w = 12;
+	else if (cp < 0x80) w = 8;
+	return w * TITLE_PT / 12;
+}
+function titleWidth(text) {
+	var w = 0;
+	for (var i = 0; i < text.length; ) {
+		var hi = text.charCodeAt(i), n = 1, cp = hi;
+		if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < text.length) {
+			var lo = text.charCodeAt(i + 1);
+			if (lo >= 0xDC00 && lo <= 0xDFFF) { cp = (hi - 0xD800) * 0x400 + (lo - 0xDC00) + 0x10000; n = 2; }
+		}
+		w += titleGlyph(cp);
+		i += n;
+	}
+	return w;
+}
+function fitTitle(text) {
+	if (titleWidth(text) <= TITLE_W) return text;
+	var budget = TITLE_W - titleGlyph(0x2026), out = "", used = 0;
+	for (var i = 0; i < text.length; ) {
+		var hi = text.charCodeAt(i), n = 1, cp = hi;
+		if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < text.length) {
+			var lo = text.charCodeAt(i + 1);
+			if (lo >= 0xDC00 && lo <= 0xDFFF) { cp = (hi - 0xD800) * 0x400 + (lo - 0xDC00) + 0x10000; n = 2; }
+		}
+		var w = titleGlyph(cp);
+		if (used + w > budget) break;
+		out += text.substring(i, i + n);
+		used += w;
+		i += n;
+	}
+	return out + "\u2026";
+}
 // Splits a scene name into { key, bars, label }: a trailing [N] gives explicit bars.
 function parseSceneName(raw) {
 	var c = cleanName(raw), bars = 0;
@@ -224,8 +267,10 @@ function buildSections() {
 		if (j) {
 			jams.push({ n: n, key: p.key, label: p.label, base: j.base, plain: j.plain, bars: p.bars, raw: cleanName(raw) });
 		} else {
-			var s = { name: p.label, key: p.key, song: n, songBars: p.bars, jam: 0, jamAlts: [], jamBars: {}, jamList: [],
-				title: index.titles.length - 1 };
+			var s = {
+				name: p.label, key: p.key, song: n, songBars: p.bars, jam: 0, jamAlts: [], jamBars: {}, jamList: [],
+				title: index.titles.length - 1
+			};
 			(byKey[p.key] = byKey[p.key] || []).push(s);
 			songs.push(s);
 		}
@@ -619,12 +664,15 @@ function requestedMode() {
 	}
 	return want === S.mode ? "" : want;
 }
+// Off fill is about 0.24, and the off word is above #8A8A8A, so an unlit lamp still reads
+// on the card. Lit colour and the 250ms blink are unchanged.
+var LAMP_OFF = 0x3D3D3D, LAMP_OFF_TEXT = 0xC8C8C8;
 function renderLamp(name, want) {
 	var blinkOn = Math.floor(Date.now() / BLINK_MS) % 2 === 0;
 	var lit = S.mode === name || (want === name && blinkOn);
 	var c = palette[name];
-	sendColor(name, "activebgcolor", lit ? c : 0x2B2B2B);
-	sendColor(name, "activetextcolor", lit ? textFor(c) : 0x8A8A8A);
+	sendColor(name, "activebgcolor", lit ? c : LAMP_OFF);
+	sendColor(name, "activetextcolor", lit ? textFor(c) : LAMP_OFF_TEXT);
 }
 
 // ---- display ----
@@ -651,10 +699,10 @@ function currentTitle() {
 	return k >= 0 && S.titles[k] ? S.titles[k].title : "";
 }
 function render(now) {
-	send(6, currentTitle() || "--");
+	send(6, fitTitle(currentTitle() || "--"));
 	if (lastScene !== S.cur) { lastScene = S.cur; outlet(7, "scene", S.cur); }
 	send(0, S.cur ? SECTIONS[S.sec].name : "--");
-	send(1, S.mode === "song" ? "SONG" : (S.mode === "jam" ? "JAM" : "--"));
+	send(1, S.mode === "song" ? "SONG" : (S.mode === "jam" ? "LOOP" : "--"));
 	var pending, bars = "--";
 	if (S.commit) {
 		pending = "LOCKED: " + sceneLabel(S.commit.scene);
@@ -662,7 +710,7 @@ function render(now) {
 		bars = "launching";
 	} else if (S.cur) {
 		var d = destination();
-		if (d) pending = sceneLabel(d) + (S.restart ? " (repeat)" : S.flip ? " (requested)" : "");
+		if (d) pending = sceneLabel(d) + (S.restart ? " (repeat)" : "");
 		else pending = S.mode === "jam" ? "Loop JAM" : "END: holds";
 		var B = nextBoundary(now);
 		if (B !== null) bars = String(Math.max(1, Math.ceil((B - now) / S.bar - 1e-6)));
@@ -740,8 +788,8 @@ function cancel() {
 function next() {
 	if (S.ready) S.nextReq = true;
 }
-// RESTART (the message is still "prev"): request this section again at its end, through
-// destination() and schedule() like SONG and JAM. A second press cancels it.
+// REPEAT (the message is still "prev"): request this section again at its end, through
+// destination() and schedule() like SONG and LOOP. A second press cancels it.
 function prev() {
 	if (!S.ready) return;
 	var t = Date.now();
@@ -749,7 +797,7 @@ function prev() {
 	S.lastRestartPress = t;
 	if (S.commit) { setStatus("Too late: launch already locked"); return; }
 	if (!S.cur) { setStatus("Waiting: launch a scene first"); return; }
-	if (S.len <= 0) { setStatus("No length: cannot restart"); return; }
+	if (S.len <= 0) { setStatus("No length: cannot repeat"); return; }
 	S.restart = !S.restart;
 	if (S.restart) S.flip = false; // the most recent request wins
 }
