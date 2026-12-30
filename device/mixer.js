@@ -30,19 +30,25 @@ var GROUPS = [
 	{ id: "mus", label: "MUS", names: ["KEYS", "SYNTHS", "GTR", "STRINGS + BRASS", "FX"] },
 	{ id: "vox", label: "VOX", names: ["LV", "BV", "BVS_AD-LIBS"] }
 ];
-// clip_trigger_quantization -> beats in one bar (4/4 bar = 4). Triplets are 2/3 of the parent.
+// clip_trigger_quantization: bar values are in bars (scaled by the current meter);
+// note values are in quarter-note beats, which is also Live's current_song_time unit.
 // 0 = None (immediate). Same enum PLAY's clip launches follow via Global Quantization.
-var QUANT_PERIOD = [
-	0,
-	8, 4, 2, 1,           // 8 / 4 / 2 / 1 Bar
-	0.5, 1 / 3,          // 1/2, 1/2T
-	0.25, 1 / 6,         // 1/4, 1/4T
-	0.125, 1 / 12,       // 1/8, 1/8T
-	0.0625, 1 / 24,      // 1/16, 1/16T
-	0.03125              // 1/32
+var QUANT_BARS = [0, 8, 4, 2, 1]; // None, 8/4/2/1 Bar
+var QUANT_NOTES = [
+	0, 0, 0, 0, 0,
+	2, 4 / 3,           // 1/2, 1/2T
+	1, 2 / 3,           // 1/4, 1/4T
+	0.5, 1 / 3,         // 1/8, 1/8T
+	0.25, 1 / 6,        // 1/16, 1/16T
+	0.125               // 1/32
 ];
 var BLINK_MS = 250;
+var JUMP_SLACK = 0.25; // beats: a song-time step larger than expected playback is a jump
 var unmuteTarget = null; // song time at which a queued UNMUTE ALL should fire; null = none
+var unmuteQuant = null;  // clip_trigger_quantization captured when queued
+var lastSongTime = null; // previous song time while queued, to detect jumps and loop wraps
+var lastTickMs = null;
+var unmuteIdle = { win: null, dev: null }; // colours captured before the first queued blink
 
 var api = null;
 var tracksWatcher = null;
@@ -376,7 +382,6 @@ function init() {
 	build();
 	dirty = false;
 	ready = true;
-	paintUnmute();
 }
 
 // Sent each time the window is opened, so reopening also picks up renamed tracks.
@@ -495,6 +500,13 @@ function group(id) {
 function songPlaying() { return !!first(at("live_set").get("is_playing")); }
 function songTime() { return +first(at("live_set").get("current_song_time")); }
 function songQuant() { return +first(at("live_set").get("clip_trigger_quantization")); }
+function songTempo() {
+	var t = +first(at("live_set").get("tempo"));
+	return t > 0 ? t : 120;
+}
+function songLoop() { return !!first(at("live_set").get("loop")); }
+function loopStart() { return +first(at("live_set").get("loop_start")); }
+function loopLength() { return +first(at("live_set").get("loop_length")); }
 function barBeats() {
 	var num = +first(at("live_set").get("signature_numerator"));
 	var den = +first(at("live_set").get("signature_denominator"));
@@ -502,75 +514,155 @@ function barBeats() {
 	return num * 4 / den;
 }
 function quantPeriodBeats(quant) {
-	var bars = QUANT_PERIOD[quant];
-	if (!bars) return 0;
-	return bars * barBeats();
+	if (!(quant > 0) || quant > 13) return 0;
+	if (quant <= 4) return QUANT_BARS[quant] * barBeats();
+	return QUANT_NOTES[quant];
 }
 function nextQuantBoundary(now, period) {
 	if (!(period > 0)) return now;
 	return Math.ceil(now / period - 1e-9) * period;
 }
+function finishUnmuteQueue() {
+	unmuteTarget = null;
+	unmuteQuant = null;
+	lastSongTime = null;
+	lastTickMs = null;
+	restoreUnmuteIdle();
+	setStatus("");
+}
 function applyUnmuteAll() {
 	var changed = [];
+	refresh();
 	for (var i = 0; i < strips.length; i++) {
 		if (first(at(returnPath(i)).get("mute"))) {
 			api.set("mute", 0);
 			changed.push(strips[i].name);
 		}
 	}
-	unmuteTarget = null;
-	paintUnmute();
+	finishUnmuteQueue();
 	post("MIXER: UNMUTE ALL unmuted " + (changed.length ? changed.join(", ") : "nothing") + "\n");
 	return changed;
 }
-function clearUnmuteQueue(status) {
-	if (unmuteTarget === null) return;
-	unmuteTarget = null;
-	paintUnmute();
-	if (status) setStatus(status);
-	post("MIXER: UNMUTE ALL queue cleared\n");
+function readColors(o) {
+	if (!o || !o.getattr) return null;
+	try {
+		return { bg: o.getattr("activebgcolor"), fg: o.getattr("activetextcolor") };
+	} catch (e) { return null; }
+}
+function unmuteButtons() {
+	var parent = this.patcher.parentpatcher;
+	return {
+		win: box("unmute_all"),
+		dev: parent ? parent.getnamed("unmute all") : null
+	};
+}
+function captureUnmuteIdle() {
+	if (unmuteIdle.win || unmuteIdle.dev) return;
+	var b = unmuteButtons();
+	unmuteIdle.win = readColors(b.win);
+	unmuteIdle.dev = readColors(b.dev);
+}
+function restoreOne(o, idle) {
+	if (!o || !idle || !idle.bg || !idle.fg) return;
+	paint(o, idle.bg, idle.fg);
+}
+function restoreUnmuteIdle() {
+	var b = unmuteButtons();
+	restoreOne(b.win, unmuteIdle.win);
+	restoreOne(b.dev, unmuteIdle.dev);
 }
 // Yellow blink while a quantised UNMUTE ALL is waiting for the next Global Quantization
-// boundary, matching the router's pending-lamp pattern. Instant otherwise (idle colours).
+// boundary. Idle colours are left alone: they are captured before the first blink and
+// restored when the queue ends, so the buttons keep their original live.text look.
 function paintUnmute() {
-	var o = box("unmute_all");
-	var queued = unmuteTarget !== null;
+	if (unmuteTarget === null) return;
 	var blinkOn = Math.floor(Date.now() / BLINK_MS) % 2 === 0;
-	var lit = queued && blinkOn;
-	paint(o, lit ? COLOR_ACTIVE : COLOR_OFF, lit ? TEXT_ON : TEXT_OFF);
-	// Device-view button varname is "unmute all" (from its parameter shortname).
-	var parent = this.patcher.parentpatcher;
-	var dev = parent ? parent.getnamed("unmute all") : null;
-	if (dev) paint(dev, lit ? COLOR_ACTIVE : COLOR_OFF, lit ? TEXT_ON : TEXT_OFF);
+	var b = unmuteButtons();
+	paint(b.win, blinkOn ? COLOR_ACTIVE : COLOR_OFF, blinkOn ? TEXT_ON : TEXT_OFF);
+	if (b.dev) paint(b.dev, blinkOn ? COLOR_ACTIVE : COLOR_OFF, blinkOn ? TEXT_ON : TEXT_OFF);
+}
+function expectedAdvance(dtMs) {
+	if (!(dtMs > 0)) return 0;
+	return dtMs / 1000 * songTempo() / 60;
+}
+function jumped(prev, now, dtMs) {
+	if (prev === null) return false;
+	var delta = now - prev;
+	if (delta < -0.01) return true;
+	return delta > expectedAdvance(dtMs) + JUMP_SLACK;
+}
+function loopWrapped(prev, now) {
+	if (!songLoop() || prev === null || !(now < prev - 0.01)) return false;
+	var start = loopStart();
+	return prev + 1e-9 >= start && now <= start + JUMP_SLACK + 1e-9;
+}
+function recomputeUnmuteTarget(now) {
+	var quant = songQuant();
+	var period = quantPeriodBeats(quant);
+	unmuteQuant = quant;
+	if (!period) {
+		applyUnmuteAll();
+		return;
+	}
+	unmuteTarget = nextQuantBoundary(now, period);
 }
 // Fires a queued UNMUTE ALL at its boundary, or immediately if the transport has stopped.
 // Called from tick() (50 ms, device-wide) so it works with the window closed.
 function serviceUnmute() {
 	if (unmuteTarget === null || !ready) return;
 	if (!songPlaying()) {
-		refresh();
 		applyUnmuteAll();
-		setStatus("");
 		return;
 	}
 	var now = songTime();
+	var quant = songQuant();
+	var dt = lastTickMs !== null ? (Date.now() - lastTickMs) : 0;
+	var prev = lastSongTime;
+	lastTickMs = Date.now();
+	lastSongTime = now;
+
+	if (quant !== unmuteQuant) {
+		recomputeUnmuteTarget(now);
+		if (unmuteTarget === null) return;
+	}
+
+	if (loopWrapped(prev, now)) {
+		var end = loopStart() + loopLength();
+		if (unmuteTarget + 1e-9 >= end) {
+			applyUnmuteAll();
+			return;
+		}
+		recomputeUnmuteTarget(now);
+		if (unmuteTarget === null) return;
+		if (now + 1e-9 >= unmuteTarget) { applyUnmuteAll(); return; }
+		paintUnmute();
+		return;
+	}
+
+	if (jumped(prev, now, dt)) {
+		recomputeUnmuteTarget(now);
+		if (unmuteTarget === null) return;
+		// Landing exactly on the new grid is on-beat; past it waits for the next boundary.
+		if (Math.abs(now - unmuteTarget) < 1e-6) { applyUnmuteAll(); return; }
+		paintUnmute();
+		return;
+	}
+
 	if (now + 1e-9 >= unmuteTarget) {
-		refresh();
 		applyUnmuteAll();
-		setStatus("");
 		return;
 	}
 	paintUnmute();
 }
 // UNMUTE ALL: unmutes every return in the mixer. Follows Live's Global Quantization, the
 // same setting PLAY's clip launches use. Immediate when stopped or when quantization is
-// None. A second press while queued cancels. Individual M and group mutes stay instant.
+// None. A second press while queued is ignored: the queue and its target stay as they are.
+// Individual M and group mutes stay instant.
 function unmuteall() {
 	if (!ready) { post("MIXER: UNMUTE ALL ignored, not ready\n"); return; }
 	refresh();
 	if (unmuteTarget !== null) {
-		clearUnmuteQueue("");
-		post("MIXER: UNMUTE ALL cancelled\n");
+		post("MIXER: UNMUTE ALL ignored, already queued\n");
 		return;
 	}
 	var playing = songPlaying();
@@ -581,7 +673,11 @@ function unmuteall() {
 		return;
 	}
 	var now = songTime();
+	unmuteQuant = quant;
 	unmuteTarget = nextQuantBoundary(now, period);
+	lastSongTime = now;
+	lastTickMs = Date.now();
+	captureUnmuteIdle();
 	paintUnmute();
 	setStatus("UNMUTE ALL queued");
 	post("MIXER: UNMUTE ALL queued for " + unmuteTarget + " (quant " + quant + ")\n");
@@ -599,6 +695,9 @@ function active(i, on) {
 function notifydeleted() {
 	ready = false;
 	unmuteTarget = null;
+	unmuteQuant = null;
+	lastSongTime = null;
+	lastTickMs = null;
 	unwatch();
 	if (tracksWatcher) tracksWatcher.property = "";
 	if (returnsWatcher) returnsWatcher.property = "";

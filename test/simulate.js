@@ -473,12 +473,15 @@ test('Title: never part of the song, so RESTART on Intro repeats Intro, not the 
 // opts.song: { playing, time, quant, num, den } for quantised UNMUTE ALL
 function makeMixer(returns, tracks, opts = {}) {
   const log = [], objs = {}, posts = [];
-  const mk = () => ({ hidden: 0, msgs: {}, message(m, ...a) { this.msgs[m] = a; } });
+  const IDLE_BG = [0.25, 0.25, 0.25, 1], IDLE_FG = [0.9, 0.9, 0.9, 1];
+  const mk = () => ({ hidden: 0, msgs: {}, attrs: { activebgcolor: IDLE_BG.slice(), activetextcolor: IDLE_FG.slice() },
+    message(m, ...a) { this.msgs[m] = a; if (m === 'activebgcolor' || m === 'activetextcolor') this.attrs[m] = a; },
+    getattr(n) { return this.attrs[n]; } });
   const obj = n => objs[n] || (objs[n] = mk());
   const devObjs = {};
   const devObj = n => devObjs[n] || (devObjs[n] = mk());
   const watchers = [];
-  const song = Object.assign({ playing: 0, time: 0, quant: 4, num: 4, den: 4 }, opts.song || {});
+  const song = Object.assign({ playing: 0, time: 0, quant: 4, num: 4, den: 4, tempo: 120, loop: 0, loop_start: 0, loop_length: 4 }, opts.song || {});
   const tr = /^live_set tracks (\d+)$/, rt = /^live_set return_tracks (\d+)$/, slot = /^live_set tracks (\d+) clip_slots (\d+)$/;
   const vol = /^live_set return_tracks (\d+) mixer_device volume$/;
   const ids = (list, base) => list.flatMap((t, i) => ['id', t.id || base + i]);
@@ -495,7 +498,8 @@ function makeMixer(returns, tracks, opts = {}) {
         if (n === 'tracks') return ids(tracks, 100);
         if (n === 'return_tracks') return ids(returns, 500);
         return [{ is_playing: song.playing, current_song_time: song.time, clip_trigger_quantization: song.quant,
-          signature_numerator: song.num, signature_denominator: song.den }[n] ?? 0];
+          signature_numerator: song.num, signature_denominator: song.den, tempo: song.tempo,
+          loop: song.loop, loop_start: song.loop_start, loop_length: song.loop_length }[n] ?? 0];
       }
       if ((m = slot.exec(this.path))) return [(tracks[+m[1]].clips || []).includes(+m[2]) ? 1 : 0];
       if ((m = vol.exec(this.path))) {
@@ -715,14 +719,17 @@ test('Mixer: UNMUTE ALL follows finer Global Quantization (1/4)', () => {
   M.song.time = 6; M.ctx.tick();
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
 });
-test('Mixer: a second UNMUTE ALL while queued cancels; stop while queued unmutes now', () => {
+test('Mixer: a second UNMUTE ALL while queued is ignored; stop while queued unmutes now', () => {
   const rets = [{ name: 'A - KICK', mute: 1 }];
   let M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
   M.ctx.unmuteall(); assert.strictEqual(M.ctx.unmuteTarget, 8);
   M.ctx.unmuteall();
-  assert.strictEqual(M.ctx.unmuteTarget, null);
-  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [], 'cancelled, still muted');
+  assert.strictEqual(M.ctx.unmuteTarget, 8, 'queue and target unchanged');
+  assert.strictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [], 'still muted');
   assert.strictEqual(rets[0].mute, 1);
+  M.song.time = 8; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
   M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
   M.ctx.unmuteall(); assert.strictEqual(M.ctx.unmuteTarget, 8);
   M.song.playing = 0; M.ctx.tick();
@@ -757,6 +764,77 @@ test('Mixer: queued UNMUTE ALL blinks on the window and device buttons', () => {
   M.clock.now = 250;
   M.ctx.tick();
   assert.strictEqual(M.obj('unmute_all').msgs.activebgcolor.join(), OFFC);
+});
+test('Mixer: UNMUTE ALL idle look is the original live.text colours, not muted-M grey', () => {
+  const M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 1, quant: 4 } });
+  M.ctx.opened();
+  assert.strictEqual(M.obj('unmute_all').msgs.activebgcolor, undefined);
+  M.ctx.unmuteall();
+  M.song.time = 4; M.ctx.tick();
+  assert.deepStrictEqual(M.obj('unmute_all').msgs.activebgcolor, [0.25, 0.25, 0.25, 1]);
+  assert.deepStrictEqual(M.devObj('b_unmute_all').msgs.activebgcolor, [0.25, 0.25, 0.25, 1]);
+  assert.strictEqual(M.obj('status').msgs.set[0], '');
+});
+test('Mixer: UNMUTE ALL note values stay in quarter-note beats outside 4/4', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  let M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 7, num: 3, den: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 6, '3/4: 1/4 is 1 beat, not 0.75');
+  M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 5.2, quant: 7, num: 6, den: 8 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 6, '6/8: 1/4 is 1 beat');
+  M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 5.2, quant: 4, num: 3, den: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 6, '3/4: 1 Bar is 3 beats');
+});
+test('Mixer: arrangement loop wrap at the queued target unmutes', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4, loop: 1, loop_start: 0, loop_length: 8 } });
+  M.ctx.opened();
+  M.ctx.unmuteall(); assert.strictEqual(M.ctx.unmuteTarget, 8);
+  M.song.time = 7.95; M.clock.now = 50; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
+  M.song.time = 0.05; M.clock.now = 100; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+});
+test('Mixer: a playhead jump recomputes the next boundary; crossing on playback still fires', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  let M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall(); assert.strictEqual(M.ctx.unmuteTarget, 8);
+  M.song.time = 10; M.clock.now = 50; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [], 'forward jump past 8 does not fire off-grid');
+  assert.strictEqual(M.ctx.unmuteTarget, 12);
+  M.song.time = 3; M.clock.now = 100; M.ctx.tick();
+  assert.strictEqual(M.ctx.unmuteTarget, 4, 'backward jump recomputes from the new position');
+  M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  M.song.time = 7.95; M.clock.now = 1375; M.ctx.tick();
+  M.song.time = 8.05; M.clock.now = 1425; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+});
+test('Mixer: quantization change while queued recomputes; None unmutes immediately', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  let M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall(); assert.strictEqual(M.ctx.unmuteTarget, 8);
+  M.song.quant = 7; M.song.time = 5.25; M.clock.now = 50; M.ctx.tick();
+  assert.strictEqual(M.ctx.unmuteTarget, 6);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
+  M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  M.song.quant = 0; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+});
+test('Mixer: a return muted while queued is still unmuted at the boundary', () => {
+  const rets = [{ name: 'A - KICK' }, { name: 'B - BASS', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  M.ctx.mute(0);
+  assert.strictEqual(rets[0].mute, 1);
+  M.song.time = 8; M.ctx.tick();
+  assert.strictEqual(rets[0].mute, 0);
+  assert.strictEqual(rets[1].mute, 0);
 });
 test('Mixer: a hidden window does not rebuild, and a visible one does', () => {
   const rets = RETS();
