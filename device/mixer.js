@@ -2,8 +2,9 @@
 // name, an M mute, and a fader for that return's volume. Four buttons in the title row mute
 // a named group of those returns together. Return "A - KICK" still pairs with track "KICK":
 // play() and stop() remain for when those buttons come back, and nothing in the window calls
-// them. A MIDI-mappable mute per return sits in the device view. Separate from
-// song_jam_router.js, from which it receives only the current scene number. ES5 only.
+// them. A MIDI-mappable mute per return, and the same four group mutes, sit in the device
+// view. Separate from song_jam_router.js, from which it receives only the current scene
+// number. ES5 only.
 
 autowatch = 0;
 inlets = 1;
@@ -78,6 +79,11 @@ function box(name) { return this.patcher.getnamed(name); }
 function deviceButton(i) {
 	var parent = this.patcher.parentpatcher;
 	return parent ? parent.getnamed("dmute_" + i) : null;
+}
+// MIDI-mappable group switches also live in the parent patcher (device view).
+function deviceGroup(id) {
+	var parent = this.patcher.parentpatcher;
+	return parent ? parent.getnamed("dgroup_" + id) : null;
 }
 
 // The status comment does not clip. Glyph widths are for 12pt. The window later scales the
@@ -345,6 +351,7 @@ function missingGroupNames() {
 	return missing;
 }
 // Yellow while any matched return is open, grey when every one is muted or none exist.
+// Device switches use "set" so mirroring Live cannot send a command back.
 function paintGroups() {
 	for (var g = 0; g < GROUPS.length; g++) {
 		var mem = groupMembers(GROUPS[g]);
@@ -352,6 +359,8 @@ function paintGroups() {
 		for (var i = 0; i < mem.found.length; i++) if (!strips[mem.found[i]].muted) open = true;
 		var on = mem.found.length && open;
 		paint(box("g_" + GROUPS[g].id), on ? COLOR_ACTIVE : COLOR_OFF, on ? TEXT_ON : TEXT_OFF);
+		var dev = deviceGroup(GROUPS[g].id);
+		if (dev) dev.message("set", on ? 1 : 0);
 	}
 }
 
@@ -498,8 +507,28 @@ function group(id) {
 	for (i = 0; i < mem.found.length; i++) {
 		if (!first(at(returnPath(mem.found[i])).get("mute"))) { mute = 1; break; }
 	}
-	for (i = 0; i < mem.found.length; i++) {
-		var cur = first(at(returnPath(mem.found[i])).get("mute")) ? 1 : 0;
+	applyGroupMute(mem.found, mute);
+}
+// From the device's MIDI-mappable group switches: 1 = group playing (any return open),
+// 0 = all muted. Sets the state rather than flipping it, so a repeated, late, or load-time
+// message cannot invert the mutes. Same mute writes as group() once the desired state is known.
+function groupactive(id, on) {
+	if (!ready) return;
+	refresh();
+	var g = groupById(String(id));
+	if (!g) return;
+	var mem = groupMembers(g);
+	if (!mem.found.length) {
+		setStatus(g.label + ": no return named " + mem.missing.join(", "));
+		var dev = deviceGroup(g.id);
+		if (dev) dev.message("set", 0);
+		return;
+	}
+	applyGroupMute(mem.found, on ? 0 : 1);
+}
+function applyGroupMute(found, mute) {
+	for (var i = 0; i < found.length; i++) {
+		var cur = first(at(returnPath(found[i])).get("mute")) ? 1 : 0;
 		if (cur !== mute) api.set("mute", mute);
 	}
 }

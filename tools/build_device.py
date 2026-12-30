@@ -523,8 +523,35 @@ for i in range(12):
     msg(f"m_dmute_{i}", f"active {i} $1", 900 + i * 70, 340)
     wire(f"b_dmute_{i}", f"m_dmute_{i}")
     wire(f"m_dmute_{i}", "mix_cmd_defer")
-# Unmutes every return, below the switches. MIDI-mappable like them.
-button("b_unmute_all", "UNMUTE ALL", "Unmute All Returns", "Unmute All", [WIDTH + 4, 142, 128, 20], 1740, 9.0)
+# Group mutes: same 2x2 as the window (DRUMS BASS / MUS VOX), under the return switches.
+# On/off switches like dmute_*: on (yellow) = any return in the group playing, off = all muted.
+# mode 1 outputs 0/1; mixer.js sets the mute state (groupactive), so a release or a set-load
+# cannot double-toggle. varname is required: getnamed does not see the JSON box id.
+DEVICE_GROUPS = [
+    ("drums", "DRUMS", "DRUMS Group Active"),
+    ("bass", "BASS", "BASS Group Active"),
+    ("mus", "MUS", "MUS Group Active"),
+    ("vox", "VOX", "VOX Group Active"),
+]
+for i, (gid, label, longname) in enumerate(DEVICE_GROUPS):
+    col, row = i % 2, i // 2
+    button(
+        f"b_dgroup_{gid}",
+        label,
+        longname,
+        label,
+        [WIDTH + 4 + col * 66, 142 + row * 23, 62, 20],
+        1800 + i * 70,
+        9.0,
+        varname=f"dgroup_{gid}",
+        mode=1,
+        **SWITCH_COLORS,
+    )
+    msg(f"m_dgroup_{gid}", f"groupactive {gid} $1", 1800 + i * 70, 340)
+    wire(f"b_dgroup_{gid}", f"m_dgroup_{gid}")
+    wire(f"m_dgroup_{gid}", "mix_cmd_defer")
+# Unmutes every return, below the group switches. MIDI-mappable like them.
+button("b_unmute_all", "UNMUTE ALL", "Unmute All Returns", "Unmute All", [WIDTH + 4, 188, 128, 20], 1740, 9.0)
 msg("m_dunmute_all", "unmuteall", 1740, 340)
 wire("b_unmute_all", "m_dunmute_all")
 wire("m_dunmute_all", "mix_cmd_defer")
@@ -548,7 +575,7 @@ patcher = {
     },
     "classnamespace": "box",
     "rect": [100.0, 100.0, 760.0, 480.0],
-    "openrect": [0.0, 0.0, float(DEVICE_WIDTH), 169.0],
+    "openrect": [0.0, 0.0, float(DEVICE_WIDTH), 215.0],
     "openinpresentation": 1,
     "default_fontsize": 10.0,
     "default_fontname": FONT,

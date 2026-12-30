@@ -1137,6 +1137,61 @@ test('Device switches: the window M and the device switch stay in sync both ways
 test('Device switches: ignored before the device has loaded, e.g. Live restoring saved values', () => {
   const M = MIX(); M.ctx.active(0, 0); assert.deepStrictEqual(M.log, []);
 });
+test('Device group switches: mirror Live, work with the window closed, and set state rather than flip', () => {
+  const rets = [
+    { name: 'A - KICK' }, { name: 'B - SNARE' }, { name: 'C - PERC' }, { name: 'D - CYMBALS' },
+    { name: 'E - BASS', mute: 1 }, { name: 'F - LV' }
+  ];
+  const M = makeMixer(rets, [], { visible: false }); M.ctx.init();
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1]);
+  assert.deepStrictEqual(M.devObj('dgroup_bass').msgs.set, [0]);
+  assert.deepStrictEqual(M.devObj('dgroup_vox').msgs.set, [1]);
+  assert.deepStrictEqual(M.devObj('dgroup_mus').msgs.set, [0]);
+  M.ctx.groupactive('drums', 0);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'),
+    [['mute', 0, 1], ['mute', 1, 1], ['mute', 2, 1], ['mute', 3, 1]]);
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [0]);
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), OFFC);
+  M.ctx.groupactive('drums', 0); assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(4), [], 'already muted');
+  M.ctx.groupactive('drums', 1);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(4),
+    [['mute', 0, 0], ['mute', 1, 0], ['mute', 2, 0], ['mute', 3, 0]]);
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1]);
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), YELLOW);
+});
+test('Device group switches: stay in sync with the window group button both ways', () => {
+  const rets = [
+    { name: 'A - KICK' }, { name: 'B - SNARE' }, { name: 'C - PERC' }, { name: 'D - CYMBALS' }
+  ];
+  const M = makeMixer(rets, []); M.ctx.opened();
+  M.ctx.group('drums');
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [0]);
+  M.ctx.groupactive('drums', 1);
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), YELLOW);
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1]);
+});
+test('Device group switches: follow UNMUTE ALL and an individual M', () => {
+  const rets = [
+    { name: 'A - KICK', mute: 1 }, { name: 'B - SNARE', mute: 1 },
+    { name: 'C - PERC', mute: 1 }, { name: 'D - CYMBALS', mute: 1 }
+  ];
+  const M = makeMixer(rets, [], { visible: false }); M.ctx.init();
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [0]);
+  M.ctx.unmuteall();
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1]);
+  M.ctx.mute(0); M.ctx.mute(1); M.ctx.mute(2); M.ctx.mute(3);
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [0]);
+});
+test('Device group switches: ignored before the device has loaded', () => {
+  const M = MIX(); M.ctx.groupactive('drums', 0); assert.deepStrictEqual(M.log, []);
+});
+test('Device group switches: a missing group resets the switch and says so', () => {
+  const M = makeMixer([{ name: 'A - KICK' }], [], { visible: false }); M.ctx.init();
+  M.ctx.groupactive('vox', 1);
+  assert.deepStrictEqual(M.log, []);
+  assert.strictEqual(M.obj('status').msgs.set[0], 'VOX: no return named LV, BV, BVS_AD-LIBS');
+  assert.deepStrictEqual(M.devObj('dgroup_vox').msgs.set, [0]);
+});
 test('A rename while stopped rescans by itself', () => {
   const L = makeLive(); assert.strictEqual(L.ctx.MAP[7], undefined);
   rename(L, 7, 'VERSE 1 JAM VOX'); assert.strictEqual(L.ctx.MAP[7].kind, 'jam');
@@ -1291,4 +1346,32 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.ok(!win.includes('mix_head'));
   assert.deepStrictEqual(byId('b_song').presentation_rect, [6, 6, 47, 30]);
   assert.deepStrictEqual(byId('b_jam').presentation_rect, [56, 6, 46, 30]);
+  // Device-view group mutes: MIDI-mappable switches under the return switches.
+  const groups = [
+    ['drums', 'DRUMS', 'DRUMS Group Active', [304, 142, 62, 20]],
+    ['bass', 'BASS', 'BASS Group Active', [370, 142, 62, 20]],
+    ['mus', 'MUS', 'MUS Group Active', [304, 165, 62, 20]],
+    ['vox', 'VOX', 'VOX Group Active', [370, 165, 62, 20]],
+  ];
+  for (const [id, label, longname, rect] of groups) {
+    const b = byId('b_dgroup_' + id);
+    assert.strictEqual(b.text, label);
+    assert.strictEqual(b.texton, label);
+    assert.strictEqual(b.mode, 1, 'live.text mode 1 outputs 0/1; mode 0 would bang');
+    assert.strictEqual(b.varname, 'dgroup_' + id, 'getnamed needs varname, not only the box id');
+    assert.strictEqual(b.parameter_enable, 1);
+    assert.deepStrictEqual(b.presentation_rect, rect);
+    const p = b.saved_attribute_attributes.valueof;
+    assert.strictEqual(p.parameter_shortname, label);
+    assert.strictEqual(p.parameter_longname, longname);
+    assert.strictEqual(byId('m_dgroup_' + id).text, 'groupactive ' + id + ' $1');
+    const line = patcher.lines.find(l => l.patchline.source[0] === 'm_dgroup_' + id);
+    assert.deepStrictEqual(line.patchline.destination, ['mix_cmd_defer', 0]);
+  }
+  // Existing MIDI parameter names must survive so current mappings keep working.
+  assert.strictEqual(byId('b_dmute_0').varname, 'dmute_0');
+  assert.strictEqual(byId('b_dmute_0').saved_attribute_attributes.valueof.parameter_shortname, 'Return 1');
+  assert.strictEqual(byId('b_unmute_all').saved_attribute_attributes.valueof.parameter_shortname, 'Unmute All');
+  assert.deepStrictEqual(byId('b_unmute_all').presentation_rect, [304, 188, 128, 20]);
+  assert.strictEqual(patcher.openrect[3], 215);
 });
