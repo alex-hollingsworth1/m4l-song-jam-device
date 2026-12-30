@@ -438,8 +438,8 @@ for i, (name, y, size) in enumerate(rows):
     label("cap_" + name, name, [108, y, 44, 18], 20 + i * 25)
     label("val_" + name, "--", [150, y, WIDTH - 154, 18], 20 + i * 25 + 12, size)
     wire("js", "val_" + name, i)
-# Tight one-line status so the group 2x2 fits under it inside DEVICE_HEIGHT.
-label("val_status", "Loading", [108, 90, WIDTH - 112, 18], 150)
+# Two-line status (40px): long router messages wrap here. Group 2x2 sits just below.
+label("val_status", "Loading", [108, 90, WIDTH - 112, 40], 150)
 wire("js", "val_status", 4)
 label("val_title", "--", [108, 2, WIDTH - 112, 20], 175, 14.0)
 wire("js", "val_title", 6)
@@ -540,7 +540,8 @@ DEVICE_GROUPS = [
     ("mus", "MUS", "MUS Group Active"),
     ("vox", "VOX", "VOX Group Active"),
 ]
-GROUP_X0, GROUP_Y0, GROUP_W, GROUP_H, GROUP_GAP = 108, 112, 92, 18, 4
+# Under the 40px status (ends y=130); ends at y=168 inside DEVICE_HEIGHT.
+GROUP_X0, GROUP_Y0, GROUP_W, GROUP_H, GROUP_GAP = 108, 132, 92, 16, 4
 for i, (gid, label, longname) in enumerate(DEVICE_GROUPS):
     col, row = i % 2, i // 2
     button(

@@ -372,12 +372,17 @@ test('Insert a scene, then RESCAN when stopped: scenes are found at their new nu
 // ---- big_window.js ----
 function makeWindow(size, opts = {}) {
   const objs = {};
-  const add = (n, rect, font) => { objs[n] = { rect, font, rectCalls: 0,
-    getboxattr: () => objs[n].rect, getattr: () => objs[n].font,
-    setboxattr(_a, r) { assert.ok(Array.isArray(r) || r.length === 4); objs[n].rect = Array.from(r); objs[n].rectCalls++; }, setattr(_a, f) { objs[n].font = f; } }; };
+  const add = (n, rect, font, text) => { objs[n] = { rect, font, text: text == null ? '--' : text, rectCalls: 0, fontCalls: 0,
+    getboxattr: () => objs[n].rect,
+    getattr(a) { return a === 'text' ? objs[n].text : objs[n].font; },
+    setboxattr(_a, r) { assert.ok(Array.isArray(r) || r.length === 4); objs[n].rect = Array.from(r); objs[n].rectCalls++; },
+    setattr(a, f) { if (a === 'fontsize') { objs[n].font = f; objs[n].fontCalls++; } } }; };
   add('song', [20, 20, 335, 110], 44); add('jam', [365, 20, 335, 110], 44);
   for (const [i, n] of ['cancel', 'prev', 'next'].entries()) add(n, [20 + i * 230, 375, 220, 50], 20);
-  for (const n of ['title', 'cap_0', 'val_0', 'cap_2', 'val_2', 'cap_3', 'val_3', 'val_4']) add(n, [130, 145, 570, 60], 46);
+  // val_0 / val_2 match the patch: 570px wide, Section 44pt and Next 26pt.
+  for (const n of ['title', 'cap_0', 'cap_2', 'cap_3', 'val_3', 'val_4']) add(n, [130, 145, 570, 60], 46);
+  add('val_0', [142, 188, 570, 56], 44, '--');
+  add('val_2', [142, 250, 570, 38], 26, '--');
   const names = ['title', 'song', 'jam', 'cancel', 'prev', 'next', 'cap_0', 'val_0', 'cap_2', 'val_2', 'cap_3', 'val_3', 'val_4'];
   if (opts.slider || opts.jsui) {
     names.push('vol_0');
@@ -409,6 +414,34 @@ test('Window: text has a minimum size', () => {
 test('Window: no work when the size is unchanged or the window is hidden', () => {
   const W = makeWindow([900, 500]); W.ctx.poll(); W.ctx.poll(); assert.strictEqual(W.objs.song.rectCalls, 1);
   W.wind.visible = false; W.wind.size = [800, 500]; W.ctx.poll(); assert.strictEqual(W.objs.song.rectCalls, 1);
+});
+test('Window: long Section/Next text shrinks its font to fit, and short text restores it', () => {
+  const W = makeWindow([720, 505]);
+  W.objs.val_2.text = 'LOCKED: VERSE INTERLUDE JAM, then switch';
+  W.ctx.poll();
+  const shrunk = W.objs.val_2.font;
+  assert.ok(shrunk < 26, 'long Next text must shrink below the design 26pt, got ' + shrunk);
+  assert.ok(shrunk >= 8);
+  assert.ok(W.ctx.textWidthAt(W.objs.val_2.text, shrunk) <= 570);
+  W.objs.val_2.text = 'VERSE 1';
+  W.ctx.poll();
+  assert.strictEqual(W.objs.val_2.font, 26, 'short text restores the normal size');
+  W.objs.val_0.text = 'LOCKED: VERSE INTERLUDE JAM, then switch';
+  W.ctx.poll();
+  assert.ok(W.objs.val_0.font < 44);
+  assert.ok(W.ctx.textWidthAt(W.objs.val_0.text, W.objs.val_0.font) <= 570);
+});
+test('Window: Section/Next font fit follows a resize', () => {
+  const W = makeWindow([720, 505]);
+  W.objs.val_2.text = 'LOCKED: VERSE INTERLUDE JAM, then switch';
+  W.ctx.poll();
+  const atDesign = W.objs.val_2.font;
+  W.wind.size = [1440, 1010]; W.ctx.poll();
+  assert.ok(W.objs.val_2.font > atDesign, 'larger window allows a larger fitted font');
+  assert.ok(W.ctx.textWidthAt(W.objs.val_2.text, W.objs.val_2.font) <= 1140);
+  W.objs.val_2.text = 'END: holds';
+  W.ctx.poll();
+  assert.strictEqual(W.objs.val_2.font, 52, 'short text uses the full scaled size');
 });
 test('Window: a slider scales its rect and is not given a font', () => {
   const W = makeWindow([1440, 1010], { slider: true }); W.ctx.poll();
@@ -1370,13 +1403,14 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.ok(!win.includes('mix_head'));
   assert.deepStrictEqual(byId('b_song').presentation_rect, [6, 6, 47, 30]);
   assert.deepStrictEqual(byId('b_jam').presentation_rect, [56, 6, 46, 30]);
-  // Device-view group mutes: compact 2x2 under the status text (left of return switches).
-  assert.deepStrictEqual(byId('val_status').presentation_rect, [108, 90, 188, 18]);
+  // Device-view group mutes: compact 2x2 under the two-line status (left of return switches).
+  assert.deepStrictEqual(byId('val_status').presentation_rect, [108, 90, 188, 40]);
+  assert.strictEqual(byId('val_status').fontsize, 10);
   const groups = [
-    ['drums', 'DRUMS', 'DRUMS Group Active', [108, 112, 92, 18]],
-    ['bass', 'BASS', 'BASS Group Active', [204, 112, 92, 18]],
-    ['mus', 'MUS', 'MUS Group Active', [108, 134, 92, 18]],
-    ['vox', 'VOX', 'VOX Group Active', [204, 134, 92, 18]],
+    ['drums', 'DRUMS', 'DRUMS Group Active', [108, 132, 92, 16]],
+    ['bass', 'BASS', 'BASS Group Active', [204, 132, 92, 16]],
+    ['mus', 'MUS', 'MUS Group Active', [108, 152, 92, 16]],
+    ['vox', 'VOX', 'VOX Group Active', [204, 152, 92, 16]],
   ];
   for (const [id, label, longname, rect] of groups) {
     const b = byId('b_dgroup_' + id);
@@ -1423,4 +1457,31 @@ test('Device view: every presentation control fits Live\'s fixed 169 px height',
   const drums = presented.find(b => b.id === 'b_dgroup_drums');
   assert.ok(status.presentation_rect[1] + status.presentation_rect[3] <= drums.presentation_rect[1]);
   assert.ok(drums.presentation_rect[0] + drums.presentation_rect[2] <= 304);
+});
+test('Device view: long router status messages fit in the two-line status box', () => {
+  const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
+  const i = raw.indexOf('ptch');
+  const len = raw.readUInt32LE(i + 4);
+  const patcher = JSON.parse(raw.slice(i + 8, i + 8 + len).toString('utf8').replace(/\0+$/, '')).patcher;
+  const status = patcher.boxes.map(b => b.box).find(b => b.id === 'val_status');
+  const [, , boxW, boxH] = status.presentation_rect;
+  const font = status.fontsize || 10;
+  assert.strictEqual(boxH, 40, 'two-line status height');
+  assert.strictEqual(boxW, 188);
+  // Ableton Sans at 10pt: ~0.55em average advance; use 6px/char as a conservative overestimate.
+  const pxPerChar = (6 * font) / 10;
+  const lineH = font + 2; // comment line box with a little leading
+  const linesAvail = Math.floor(boxH / lineH);
+  assert.ok(linesAvail >= 2, `need two lines, got ${linesAvail}`);
+  const msgs = [
+    'SCENES CHANGED: stop, check, RESCAN',
+    'Synced mid-play: relaunch for exact timing',
+    'Scene renamed: updates at Stop',
+    'UNMUTE ALL queued',
+    'Stopped: launch a scene',
+  ];
+  for (const msg of msgs) {
+    const need = Math.ceil((msg.length * pxPerChar) / boxW);
+    assert.ok(need <= linesAvail, `"${msg}" needs ${need} lines in ${boxW}x${boxH}`);
+  }
 });
