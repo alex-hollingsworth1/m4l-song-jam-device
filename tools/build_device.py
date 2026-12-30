@@ -4,10 +4,10 @@ import json, struct, pathlib
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "device" / "SongJamRouter.amxd"
 WIDTH = 300  # main section; the device is wider, to fit the mute buttons
-# Live's device view is fixed at DEVICE_HEIGHT px tall. Fit return switches, group
-# switches and UNMUTE ALL beside the main controls by widening, never by growing taller.
+# Live's device view is fixed at DEVICE_HEIGHT px tall. Group switches sit under the
+# status text in the middle column; return switches and UNMUTE ALL keep their main layout.
 DEVICE_HEIGHT = 169
-DEVICE_WIDTH = 570  # main 300 + return column 132 + group column 132 + gaps
+DEVICE_WIDTH = 436
 FONT = "Ableton Sans Medium Regular"  # the font in Ableton's own device template
 boxes, lines = [], []
 
@@ -295,10 +295,11 @@ def big_view():
     wire("route", "song", 0)
     wire("route", "jam", 1)
     # Bars left sits near NEXT (26pt), not at the section's 44pt, so the count does not compete.
+    # Value width stops short of the group column so long names do not draw over UNMUTE ALL.
     rows = [("Section", 188, 44, 56, 0), ("Next", 250, 26, 38, 2), ("Bars left", 296, 28, 42, 3)]
     for cap, y, size, h, i in rows:
         text(f"cap_{i}", cap.upper(), [32, y + 10, 110, 22], 40 + i * 25, 12.0, CAPTION)
-        text(f"val_{i}", "--", [142, y, 826, h], 52 + i * 25, size, WHITE)
+        text(f"val_{i}", "--", [142, y, 570, h], 52 + i * 25, size, WHITE)
         wire(f"in_{i}", f"val_{i}")
     # Mode (outlet 1) is shown by the lit lamp, so it goes nowhere.
     # Warnings leave the caption grey: amber, not the caption colour.
@@ -329,8 +330,8 @@ def big_view():
     wire("in_scene", "mix_js")
     wire("in_cmd", "mix_js")
 
-    # No MIXER heading. The status line starts at the left and stops short of UNMUTE ALL.
-    text("status", "", [32, 474, 780, 20], 280, 12.0, GREY)
+    # No MIXER heading. Status uses the full mixer width now that UNMUTE ALL lives with the groups.
+    text("status", "", [32, 474, 936, 20], 280, 12.0, GREY)
     mixer_names = ["card_mixer", "status"]
     strip_w, gap = (936 - 11 * 8) / 12, 8
     for i in range(12):
@@ -341,11 +342,10 @@ def big_view():
         big_button(f"mute_{i}", "M", [x, 532, bw, 56], 1400 + i * 100, 18.0, f"mute {i}", 500)
         window_slider(f"vol_{i}", [x + bw + FADER_GAP, 532, FADER_W, 180], 1400 + i * 100, i)
         mixer_names += [f"name_{i}", f"mute_{i}", f"vol_{i}"]
-    big_button("unmute_all", "UNMUTE ALL", [828, 471, 140, 24], 2700, 11.0, "unmuteall", 500)
-    mixer_names.append("unmute_all")
     # Group mutes: a 2x2 to the right of LOOP, top aligned with SONG and LOOP.
     # DRUMS BASS
     # MUS   VOX
+    # UNMUTE ALL spans both columns underneath (router card, not the mixer card).
     groups = [
         ("g_drums", "DRUMS", "group drums", [720, 78, 118, 42]),
         ("g_bass", "BASS", "group bass", [850, 78, 118, 42]),
@@ -355,6 +355,8 @@ def big_view():
     for i, (box_id, label, message, rect) in enumerate(groups):
         big_button(box_id, label, rect, 2000 + i * 80, 16.0, message, 40)
         mixer_names.append(box_id)
+    big_button("unmute_all", "UNMUTE ALL", [720, 176, 248, 36], 2700, 14.0, "unmuteall", 500)
+    mixer_names.append("unmute_all")
 
     scaling(WINDOW_W, WINDOW_H, router_names + mixer_names, 400)
     wire("mix_js", "win_js")  # "place" messages for the strips
@@ -436,7 +438,8 @@ for i, (name, y, size) in enumerate(rows):
     label("cap_" + name, name, [108, y, 44, 18], 20 + i * 25)
     label("val_" + name, "--", [150, y, WIDTH - 154, 18], 20 + i * 25 + 12, size)
     wire("js", "val_" + name, i)
-label("val_status", "Loading", [108, 90, WIDTH - 112, 40], 150)
+# Tight one-line status so the group 2x2 fits under it inside DEVICE_HEIGHT.
+label("val_status", "Loading", [108, 90, WIDTH - 112, 18], 150)
 wire("js", "val_status", 4)
 label("val_title", "--", [108, 2, WIDTH - 112, 20], 175, 14.0)
 wire("js", "val_title", 6)
@@ -526,18 +529,18 @@ for i in range(12):
     msg(f"m_dmute_{i}", f"active {i} $1", 900 + i * 70, 340)
     wire(f"b_dmute_{i}", f"m_dmute_{i}")
     wire(f"m_dmute_{i}", "mix_cmd_defer")
-# Group mutes: same 2x2 as the window (DRUMS BASS / MUS VOX), in a third column to the
-# right of the return switches so everything stays inside Live's fixed DEVICE_HEIGHT.
-# On/off switches like dmute_*: on (yellow) = any return in the group playing, off = all muted.
-# mode 1 outputs 0/1; mixer.js sets the mute state (groupactive), so a release or a set-load
-# cannot double-toggle. varname is required: getnamed does not see the JSON box id.
-GROUP_X = WIDTH + 4 + 2 * 66  # immediately right of the two return-switch columns
+# Group mutes: compact 2x2 under the status text in the middle column (left of the return
+# switches). On/off switches like dmute_*: on (yellow) = any return in the group playing,
+# off = all muted. mode 1 outputs 0/1; mixer.js sets the mute state (groupactive), so a
+# release or a set-load cannot double-toggle. varname is required: getnamed does not see
+# the JSON box id.
 DEVICE_GROUPS = [
     ("drums", "DRUMS", "DRUMS Group Active"),
     ("bass", "BASS", "BASS Group Active"),
     ("mus", "MUS", "MUS Group Active"),
     ("vox", "VOX", "VOX Group Active"),
 ]
+GROUP_X0, GROUP_Y0, GROUP_W, GROUP_H, GROUP_GAP = 108, 112, 92, 18, 4
 for i, (gid, label, longname) in enumerate(DEVICE_GROUPS):
     col, row = i % 2, i // 2
     button(
@@ -545,7 +548,12 @@ for i, (gid, label, longname) in enumerate(DEVICE_GROUPS):
         label,
         longname,
         label,
-        [GROUP_X + col * 66, 4 + row * 23, 62, 20],
+        [
+            GROUP_X0 + col * (GROUP_W + GROUP_GAP),
+            GROUP_Y0 + row * (GROUP_H + GROUP_GAP),
+            GROUP_W,
+            GROUP_H,
+        ],
         1800 + i * 70,
         9.0,
         varname=f"dgroup_{gid}",
@@ -555,8 +563,8 @@ for i, (gid, label, longname) in enumerate(DEVICE_GROUPS):
     msg(f"m_dgroup_{gid}", f"groupactive {gid} $1", 1800 + i * 70, 340)
     wire(f"b_dgroup_{gid}", f"m_dgroup_{gid}")
     wire(f"m_dgroup_{gid}", "mix_cmd_defer")
-# Unmutes every return, under the group 2x2. MIDI-mappable like them.
-button("b_unmute_all", "UNMUTE ALL", "Unmute All Returns", "Unmute All", [GROUP_X, 50, 128, 20], 1740, 9.0)
+# Unmutes every return, under the return switches (same place as on main). MIDI-mappable.
+button("b_unmute_all", "UNMUTE ALL", "Unmute All Returns", "Unmute All", [WIDTH + 4, 142, 128, 20], 1740, 9.0)
 msg("m_dunmute_all", "unmuteall", 1740, 340)
 wire("b_unmute_all", "m_dunmute_all")
 wire("m_dunmute_all", "mix_cmd_defer")

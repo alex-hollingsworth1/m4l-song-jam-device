@@ -87,9 +87,9 @@ function deviceGroup(id) {
 }
 
 // The status comment does not clip. Glyph widths are for 12pt. The window later scales the
-// box with the width and the font with the tighter axis, and the font stops at 8pt, so a
-// line fitted to the 780px design box can run into UNMUTE ALL after a shrink.
-var STATUS_W = 780;
+// box with the width and the font with the tighter axis, and the font stops at 8pt.
+// UNMUTE ALL sits with the group buttons, so the mixer status can use the full strip width.
+var STATUS_W = 936;
 var statusText = "";
 var statusShown = null;
 function statusFitWidth() {

@@ -580,26 +580,29 @@ test('Mixer: a 12-strip name is cut to its box, and a wider strip keeps it', () 
 });
 test('Mixer: says which returns have no audio track of the same name', () => {
   const M = MIX(); M.ctx.opened();
-  assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX. No return named SNARE, PERC, CYMBALS, KEYS, SYNTHS, GTR, STRINGS + BRASS, FX, \u2026');
+  // Full mixer status width fits the whole missing-names line (UNMUTE ALL no longer shares the row).
+  assert.strictEqual(M.obj('status').msgs.set[0],
+    'No audio track named VOX. No return named SNARE, PERC, CYMBALS, KEYS, SYNTHS, GTR, STRINGS + BRASS, FX, LV, BV, BVS_AD-LIBS');
 });
 test('Mixer: a shrunk window refits the status line inside the scaled box', () => {
   const M = MIX();
   const status = M.obj('status');
-  status.rect = [32, 474, 780, 20];
+  // Narrower than the design STATUS_W so the line truncates, then shrink further.
+  status.rect = [32, 474, 600, 20];
   status.font = 12;
   status.getboxattr = () => status.rect;
   status.getattr = () => status.font;
   M.ctx.opened();
   const design = status.msgs.set[0];
   assert.ok(design.endsWith('\u2026'));
-  // Half-width window: the box is 390px, and the 12pt font floors at 8pt.
-  status.rect = [16, 237, 390, 10];
+  // Half-width window: the box is 300px, and the 12pt font floors at 8pt.
+  status.rect = [16, 237, 300, 10];
   status.font = 8;
   M.ctx.poll();
   const shrunk = status.msgs.set[0];
   assert.ok(shrunk.length < design.length);
-  assert.ok(M.ctx.textWidth(shrunk) * 8 / 12 <= 390);
-  status.rect = [32, 474, 780, 20];
+  assert.ok(M.ctx.textWidth(shrunk) * 8 / 12 <= 300);
+  status.rect = [32, 474, 600, 20];
   status.font = 12;
   M.ctx.poll();
   assert.strictEqual(status.msgs.set[0], design);
@@ -1355,19 +1358,25 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.deepStrictEqual(byId('jam').presentation_rect, [376, 78, 332, 92]);
   assert.strictEqual(byId('jam').fontsize, 40);
   assert.strictEqual(byId('mix_head'), undefined);
-  assert.deepStrictEqual(byId('status').presentation_rect, [32, 474, 780, 20]);
+  assert.deepStrictEqual(byId('status').presentation_rect, [32, 474, 936, 20]);
+  assert.deepStrictEqual(byId('unmute_all').presentation_rect, [720, 176, 248, 36]);
+  assert.strictEqual(byId('unmute_all').fontsize, 14);
+  assert.strictEqual(byId('m_unmute_all').text, 'unmuteall');
+  assert.ok(byId('win_js').text.includes(' unmute_all'));
+  assert.deepStrictEqual(byId('val_0').presentation_rect, [142, 188, 570, 56]);
   const win = byId('win_js').text;
   assert.ok(win.includes(' vol_0 '));
   assert.ok(win.includes(' vol_11'));
   assert.ok(!win.includes('mix_head'));
   assert.deepStrictEqual(byId('b_song').presentation_rect, [6, 6, 47, 30]);
   assert.deepStrictEqual(byId('b_jam').presentation_rect, [56, 6, 46, 30]);
-  // Device-view group mutes: third column beside the return switches (Live height is fixed).
+  // Device-view group mutes: compact 2x2 under the status text (left of return switches).
+  assert.deepStrictEqual(byId('val_status').presentation_rect, [108, 90, 188, 18]);
   const groups = [
-    ['drums', 'DRUMS', 'DRUMS Group Active', [436, 4, 62, 20]],
-    ['bass', 'BASS', 'BASS Group Active', [502, 4, 62, 20]],
-    ['mus', 'MUS', 'MUS Group Active', [436, 27, 62, 20]],
-    ['vox', 'VOX', 'VOX Group Active', [502, 27, 62, 20]],
+    ['drums', 'DRUMS', 'DRUMS Group Active', [108, 112, 92, 18]],
+    ['bass', 'BASS', 'BASS Group Active', [204, 112, 92, 18]],
+    ['mus', 'MUS', 'MUS Group Active', [108, 134, 92, 18]],
+    ['vox', 'VOX', 'VOX Group Active', [204, 134, 92, 18]],
   ];
   for (const [id, label, longname, rect] of groups) {
     const b = byId('b_dgroup_' + id);
@@ -1384,13 +1393,13 @@ test('Window faders, title, and lamps match the agreed layout', () => {
     const line = patcher.lines.find(l => l.patchline.source[0] === 'm_dgroup_' + id);
     assert.deepStrictEqual(line.patchline.destination, ['mix_cmd_defer', 0]);
   }
-  // Existing MIDI parameter names must survive so current mappings keep working.
+  // Existing MIDI parameter names / UNMUTE ALL position must match main.
   assert.strictEqual(byId('b_dmute_0').varname, 'dmute_0');
   assert.strictEqual(byId('b_dmute_0').saved_attribute_attributes.valueof.parameter_shortname, 'Return 1');
   assert.strictEqual(byId('b_unmute_all').saved_attribute_attributes.valueof.parameter_shortname, 'Unmute All');
-  assert.deepStrictEqual(byId('b_unmute_all').presentation_rect, [436, 50, 128, 20]);
+  assert.deepStrictEqual(byId('b_unmute_all').presentation_rect, [304, 142, 128, 20]);
   assert.strictEqual(patcher.openrect[3], 169);
-  assert.strictEqual(patcher.devicewidth, 570);
+  assert.strictEqual(patcher.devicewidth, 436);
 });
 test('Device view: every presentation control fits Live\'s fixed 169 px height', () => {
   const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
@@ -1409,4 +1418,9 @@ test('Device view: every presentation control fits Live\'s fixed 169 px height',
     assert.ok(y + h <= HEIGHT, `${b.id} bottom ${y + h} exceeds ${HEIGHT}`);
     assert.ok(x + w <= patcher.devicewidth + 1e-9, `${b.id} right edge past device width`);
   }
+  // Group 2x2 sits under status and left of the return column; no overlap with status.
+  const status = presented.find(b => b.id === 'val_status');
+  const drums = presented.find(b => b.id === 'b_dgroup_drums');
+  assert.ok(status.presentation_rect[1] + status.presentation_rect[3] <= drums.presentation_rect[1]);
+  assert.ok(drums.presentation_rect[0] + drums.presentation_rect[2] <= 304);
 });
