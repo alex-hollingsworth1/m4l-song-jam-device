@@ -372,12 +372,17 @@ test('Insert a scene, then RESCAN when stopped: scenes are found at their new nu
 // ---- big_window.js ----
 function makeWindow(size, opts = {}) {
   const objs = {};
-  const add = (n, rect, font) => { objs[n] = { rect, font, rectCalls: 0,
-    getboxattr: () => objs[n].rect, getattr: () => objs[n].font,
-    setboxattr(_a, r) { assert.ok(Array.isArray(r) || r.length === 4); objs[n].rect = Array.from(r); objs[n].rectCalls++; }, setattr(_a, f) { objs[n].font = f; } }; };
+  const add = (n, rect, font) => { objs[n] = { rect, font, rectCalls: 0, fontCalls: 0,
+    getboxattr: () => objs[n].rect,
+    getattr() { return objs[n].font; },
+    setboxattr(_a, r) { assert.ok(Array.isArray(r) || r.length === 4); objs[n].rect = Array.from(r); objs[n].rectCalls++; },
+    setattr(a, f) { if (a === 'fontsize') { objs[n].font = f; objs[n].fontCalls++; } } }; };
   add('song', [20, 20, 335, 110], 44); add('jam', [365, 20, 335, 110], 44);
   for (const [i, n] of ['cancel', 'prev', 'next'].entries()) add(n, [20 + i * 230, 375, 220, 50], 20);
-  for (const n of ['title', 'cap_0', 'val_0', 'cap_2', 'val_2', 'cap_3', 'val_3', 'val_4']) add(n, [130, 145, 570, 60], 46);
+  // val_0 / val_2 match the patch: 570px wide, Section 44pt and Next 26pt.
+  for (const n of ['title', 'cap_0', 'cap_2', 'cap_3', 'val_3', 'val_4']) add(n, [130, 145, 570, 60], 46);
+  add('val_0', [142, 188, 570, 56], 44);
+  add('val_2', [142, 250, 570, 38], 26);
   const names = ['title', 'song', 'jam', 'cancel', 'prev', 'next', 'cap_0', 'val_0', 'cap_2', 'val_2', 'cap_3', 'val_3', 'val_4'];
   if (opts.slider || opts.jsui) {
     names.push('vol_0');
@@ -386,12 +391,28 @@ function makeWindow(size, opts = {}) {
     if (opts.jsui) objs.vol_0.getattr = () => { throw new Error('no fontsize'); };
   }
   if (opts.missing) delete objs[opts.missing];
+  if (opts.fitThrow) {
+    // Throw only when fit shrinks below the design size, not during the normal layout setattr.
+    const realSet = objs.val_2.setattr.bind(objs.val_2);
+    objs.val_2.setattr = (a, f) => {
+      if (a === 'fontsize' && f < 26) throw new Error('fit boom');
+      return realSet(a, f);
+    };
+  }
   const logs = [];
   const wind = { visible: opts.visible !== false, size };
-  const ctx = vm.createContext({ jsarguments: ['big_window.js', 720, 505, ...names], Math, Error, Array: Array, post: s => logs.push(s),
-    patcher: { wind, getnamed: n => objs[n] || null } });
+  const ctx = vm.createContext({
+    jsarguments: ['big_window.js', 720, 505, ...names], Math, Error, Array: Array, post: s => logs.push(s),
+    inlet: 0, messagename: '',
+    patcher: { wind, getnamed: n => objs[n] || null },
+  });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../device/big_window.js'), 'utf8'), ctx);
-  return { ctx, objs, wind, logs };
+  const sendLabel = (inlet, ...args) => {
+    ctx.inlet = inlet;
+    ctx.set(...args);
+    ctx.inlet = 0;
+  };
+  return { ctx, objs, wind, logs, sendLabel };
 }
 test('Window: contents scale with the window, and font follows the tighter axis', () => {
   const W = makeWindow([1440, 1010]); W.ctx.poll();
@@ -409,6 +430,59 @@ test('Window: text has a minimum size', () => {
 test('Window: no work when the size is unchanged or the window is hidden', () => {
   const W = makeWindow([900, 500]); W.ctx.poll(); W.ctx.poll(); assert.strictEqual(W.objs.song.rectCalls, 1);
   W.wind.visible = false; W.wind.size = [800, 500]; W.ctx.poll(); assert.strictEqual(W.objs.song.rectCalls, 1);
+});
+test('Window: long Section/Next text shrinks its font to fit, and short text restores it', () => {
+  const W = makeWindow([720, 505]);
+  W.sendLabel(2, 'LOCKED:', 'VERSE', 'INTERLUDE', 'JAM,', 'then', 'switch');
+  W.ctx.poll();
+  const shrunk = W.objs.val_2.font;
+  assert.ok(shrunk < 26, 'long Next text must shrink below the design 26pt, got ' + shrunk);
+  assert.ok(shrunk >= 8);
+  assert.ok(W.ctx.textWidthAt(W.ctx.labels.val_2, shrunk) <= 570);
+  assert.strictEqual(W.ctx.labels.val_2, 'LOCKED: VERSE INTERLUDE JAM, then switch');
+  W.sendLabel(2, 'VERSE', '1');
+  W.ctx.poll();
+  assert.strictEqual(W.objs.val_2.font, 26, 'short text restores the normal size');
+  W.sendLabel(1, 'LOCKED:', 'VERSE', 'INTERLUDE', 'JAM,', 'then', 'switch');
+  W.ctx.poll();
+  assert.ok(W.objs.val_0.font < 44);
+  assert.ok(W.ctx.textWidthAt(W.ctx.labels.val_0, W.objs.val_0.font) <= 570);
+});
+test('Window: Section/Next font fit follows a resize', () => {
+  const W = makeWindow([720, 505]);
+  W.sendLabel(2, 'LOCKED:', 'VERSE', 'INTERLUDE', 'JAM,', 'then', 'switch');
+  W.ctx.poll();
+  const atDesign = W.objs.val_2.font;
+  W.wind.size = [1440, 1010]; W.ctx.poll();
+  assert.ok(W.objs.val_2.font > atDesign, 'larger window allows a larger fitted font');
+  assert.ok(W.ctx.textWidthAt(W.ctx.labels.val_2, W.objs.val_2.font) <= 1140);
+  W.sendLabel(2, 'END:', 'holds');
+  W.ctx.poll();
+  assert.strictEqual(W.objs.val_2.font, 52, 'short text uses the full scaled size');
+});
+test('Window: label inlet accepts set, bare atoms, list, and numbers', () => {
+  const W = makeWindow([720, 505]);
+  W.sendLabel(2, 'A', 'B');
+  assert.strictEqual(W.ctx.labels.val_2, 'A B');
+  W.ctx.inlet = 1; W.ctx.messagename = 'CHORUS'; W.ctx.anything('1', 'JAM'); W.ctx.inlet = 0;
+  assert.strictEqual(W.ctx.labels.val_0, 'CHORUS 1 JAM');
+  W.ctx.inlet = 2; W.ctx.list(3, 4); W.ctx.inlet = 0;
+  assert.strictEqual(W.ctx.labels.val_2, '3 4');
+  W.ctx.inlet = 1; W.ctx.msg_int(12); W.ctx.inlet = 0;
+  assert.strictEqual(W.ctx.labels.val_0, '12');
+  W.ctx.inlet = 2; W.ctx.msg_float(1.5); W.ctx.inlet = 0;
+  assert.strictEqual(W.ctx.labels.val_2, '1.5');
+});
+test('Window: a font-fit failure leaves resizing working', () => {
+  const W = makeWindow([720, 505], { fitThrow: true });
+  W.sendLabel(2, 'LOCKED:', 'VERSE', 'INTERLUDE', 'JAM,', 'then', 'switch');
+  W.ctx.poll();
+  assert.ok(W.logs.some(l => l.includes('font fit')));
+  assert.strictEqual(W.ctx.failed, false);
+  W.wind.size = [1440, 1010]; W.ctx.poll();
+  assert.deepStrictEqual(W.objs.jam.rect, [730, 40, 670, 220]);
+  assert.strictEqual(W.objs.jam.font, 88);
+  assert.ok(!W.logs.some(l => l.includes('resize disabled')));
 });
 test('Window: a slider scales its rect and is not given a font', () => {
   const W = makeWindow([1440, 1010], { slider: true }); W.ctx.poll();
@@ -580,26 +654,29 @@ test('Mixer: a 12-strip name is cut to its box, and a wider strip keeps it', () 
 });
 test('Mixer: says which returns have no audio track of the same name', () => {
   const M = MIX(); M.ctx.opened();
-  assert.strictEqual(M.obj('status').msgs.set[0], 'No audio track named VOX. No return named SNARE, PERC, CYMBALS, KEYS, SYNTHS, GTR, STRINGS + BRASS, FX, \u2026');
+  // Full mixer status width fits the whole missing-names line (UNMUTE ALL no longer shares the row).
+  assert.strictEqual(M.obj('status').msgs.set[0],
+    'No audio track named VOX. No return named SNARE, PERC, CYMBALS, KEYS, SYNTHS, GTR, STRINGS + BRASS, FX, LV, BV, BVS_AD-LIBS');
 });
 test('Mixer: a shrunk window refits the status line inside the scaled box', () => {
   const M = MIX();
   const status = M.obj('status');
-  status.rect = [32, 474, 780, 20];
+  // Narrower than the design STATUS_W so the line truncates, then shrink further.
+  status.rect = [32, 474, 600, 20];
   status.font = 12;
   status.getboxattr = () => status.rect;
   status.getattr = () => status.font;
   M.ctx.opened();
   const design = status.msgs.set[0];
   assert.ok(design.endsWith('\u2026'));
-  // Half-width window: the box is 390px, and the 12pt font floors at 8pt.
-  status.rect = [16, 237, 390, 10];
+  // Half-width window: the box is 300px, and the 12pt font floors at 8pt.
+  status.rect = [16, 237, 300, 10];
   status.font = 8;
   M.ctx.poll();
   const shrunk = status.msgs.set[0];
   assert.ok(shrunk.length < design.length);
-  assert.ok(M.ctx.textWidth(shrunk) * 8 / 12 <= 390);
-  status.rect = [32, 474, 780, 20];
+  assert.ok(M.ctx.textWidth(shrunk) * 8 / 12 <= 300);
+  status.rect = [32, 474, 600, 20];
   status.font = 12;
   M.ctx.poll();
   assert.strictEqual(status.msgs.set[0], design);
@@ -1137,6 +1214,77 @@ test('Device switches: the window M and the device switch stay in sync both ways
 test('Device switches: ignored before the device has loaded, e.g. Live restoring saved values', () => {
   const M = MIX(); M.ctx.active(0, 0); assert.deepStrictEqual(M.log, []);
 });
+test('Device group switches: mirror Live, work with the window closed, and set state rather than flip', () => {
+  const rets = [
+    { name: 'A - KICK' }, { name: 'B - SNARE' }, { name: 'C - PERC' }, { name: 'D - CYMBALS' },
+    { name: 'E - BASS', mute: 1 }, { name: 'F - LV' }
+  ];
+  const M = makeMixer(rets, [], { visible: false }); M.ctx.init();
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1]);
+  assert.deepStrictEqual(M.devObj('dgroup_bass').msgs.set, [0]);
+  assert.deepStrictEqual(M.devObj('dgroup_vox').msgs.set, [1]);
+  assert.deepStrictEqual(M.devObj('dgroup_mus').msgs.set, [0]);
+  M.ctx.groupactive('drums', 0);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'),
+    [['mute', 0, 1], ['mute', 1, 1], ['mute', 2, 1], ['mute', 3, 1]]);
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [0]);
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), OFFC);
+  M.ctx.groupactive('drums', 0); assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(4), [], 'already muted');
+  M.ctx.groupactive('drums', 1);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(4),
+    [['mute', 0, 0], ['mute', 1, 0], ['mute', 2, 0], ['mute', 3, 0]]);
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1]);
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), YELLOW);
+});
+test('Device group switches: stay in sync with the window group button both ways', () => {
+  const rets = [
+    { name: 'A - KICK' }, { name: 'B - SNARE' }, { name: 'C - PERC' }, { name: 'D - CYMBALS' }
+  ];
+  const M = makeMixer(rets, []); M.ctx.opened();
+  M.ctx.group('drums');
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [0]);
+  M.ctx.groupactive('drums', 1);
+  assert.strictEqual(M.obj('g_drums').msgs.activebgcolor.join(), YELLOW);
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1]);
+});
+test('Device group switches: follow UNMUTE ALL and an individual M', () => {
+  const rets = [
+    { name: 'A - KICK', mute: 1 }, { name: 'B - SNARE', mute: 1 },
+    { name: 'C - PERC', mute: 1 }, { name: 'D - CYMBALS', mute: 1 }
+  ];
+  const M = makeMixer(rets, [], { visible: false }); M.ctx.init();
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [0]);
+  M.ctx.unmuteall();
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1]);
+  M.ctx.mute(0); M.ctx.mute(1); M.ctx.mute(2); M.ctx.mute(3);
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [0]);
+});
+test('Device group switches: ignored before the device has loaded', () => {
+  const M = MIX(); M.ctx.groupactive('drums', 0); assert.deepStrictEqual(M.log, []);
+});
+test('Device group switches: a missing group resets the switch and says so', () => {
+  const M = makeMixer([{ name: 'A - KICK' }], [], { visible: false }); M.ctx.init();
+  M.ctx.groupactive('vox', 1);
+  assert.deepStrictEqual(M.log, []);
+  assert.strictEqual(M.obj('status').msgs.set[0], 'VOX: no return named LV, BV, BVS_AD-LIBS');
+  assert.deepStrictEqual(M.devObj('dgroup_vox').msgs.set, [0]);
+});
+test('Device group switches: a stored on after ready does not unmute a partly muted group', () => {
+  const rets = [
+    { name: 'A - KICK' }, { name: 'B - SNARE', mute: 1 },
+    { name: 'C - PERC', mute: 1 }, { name: 'D - CYMBALS' }
+  ];
+  const M = makeMixer(rets, [], { visible: false }); M.ctx.init();
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1], 'lamp is on while any return is open');
+  M.log.length = 0;
+  // Live may recall the saved switch value after init has set ready.
+  M.ctx.groupactive('drums', 1);
+  assert.deepStrictEqual(M.log, [], 'already on: must not unmute the muted returns');
+  assert.strictEqual(rets[1].mute, 1);
+  assert.strictEqual(rets[2].mute, 1);
+  M.ctx.groupactive('drums', 0);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 1], ['mute', 3, 1]]);
+});
 test('A rename while stopped rescans by itself', () => {
   const L = makeLive(); assert.strictEqual(L.ctx.MAP[7], undefined);
   rename(L, 7, 'VERSE 1 JAM VOX'); assert.strictEqual(L.ctx.MAP[7].kind, 'jam');
@@ -1284,11 +1432,105 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.deepStrictEqual(byId('jam').presentation_rect, [376, 78, 332, 92]);
   assert.strictEqual(byId('jam').fontsize, 40);
   assert.strictEqual(byId('mix_head'), undefined);
-  assert.deepStrictEqual(byId('status').presentation_rect, [32, 474, 780, 20]);
+  assert.deepStrictEqual(byId('status').presentation_rect, [32, 474, 936, 20]);
+  assert.deepStrictEqual(byId('unmute_all').presentation_rect, [720, 176, 248, 36]);
+  assert.strictEqual(byId('unmute_all').fontsize, 14);
+  assert.strictEqual(byId('m_unmute_all').text, 'unmuteall');
+  assert.ok(byId('win_js').text.includes(' unmute_all'));
+  assert.strictEqual(byId('win_js').numinlets, 3, 'poll/place, Section text, Next text');
+  assert.deepStrictEqual(byId('val_0').presentation_rect, [142, 188, 570, 56]);
+  const bigLines = byId('big').patcher.lines;
+  const wired = (src, inlet) => bigLines.some(l =>
+    l.patchline.source[0] === src && l.patchline.destination[0] === 'win_js' && l.patchline.destination[1] === inlet);
+  assert.ok(wired('m_poll', 0));
+  assert.ok(wired('mix_js', 0));
+  assert.ok(wired('in_0', 1), 'Section text mirrors into win_js');
+  assert.ok(wired('in_2', 2), 'Next text mirrors into win_js');
   const win = byId('win_js').text;
   assert.ok(win.includes(' vol_0 '));
   assert.ok(win.includes(' vol_11'));
   assert.ok(!win.includes('mix_head'));
   assert.deepStrictEqual(byId('b_song').presentation_rect, [6, 6, 47, 30]);
   assert.deepStrictEqual(byId('b_jam').presentation_rect, [56, 6, 46, 30]);
+  // Device-view group mutes: compact 2x2 under the two-line status (left of return switches).
+  assert.deepStrictEqual(byId('val_status').presentation_rect, [108, 90, 188, 40]);
+  assert.strictEqual(byId('val_status').fontsize, 10);
+  const groups = [
+    ['drums', 'DRUMS', 'DRUMS Group Active', [108, 132, 92, 16]],
+    ['bass', 'BASS', 'BASS Group Active', [204, 132, 92, 16]],
+    ['mus', 'MUS', 'MUS Group Active', [108, 152, 92, 16]],
+    ['vox', 'VOX', 'VOX Group Active', [204, 152, 92, 16]],
+  ];
+  for (const [id, label, longname, rect] of groups) {
+    const b = byId('b_dgroup_' + id);
+    assert.strictEqual(b.text, label);
+    assert.strictEqual(b.texton, label);
+    assert.strictEqual(b.mode, 1, 'live.text mode 1 outputs 0/1; mode 0 would bang');
+    assert.strictEqual(b.varname, 'dgroup_' + id, 'getnamed needs varname, not only the box id');
+    assert.strictEqual(b.parameter_enable, 1);
+    assert.deepStrictEqual(b.presentation_rect, rect);
+    const p = b.saved_attribute_attributes.valueof;
+    assert.strictEqual(p.parameter_shortname, label);
+    assert.strictEqual(p.parameter_longname, longname);
+    assert.strictEqual(byId('m_dgroup_' + id).text, 'groupactive ' + id + ' $1');
+    const line = patcher.lines.find(l => l.patchline.source[0] === 'm_dgroup_' + id);
+    assert.deepStrictEqual(line.patchline.destination, ['mix_cmd_defer', 0]);
+  }
+  // Existing MIDI parameter names / UNMUTE ALL position must match main.
+  assert.strictEqual(byId('b_dmute_0').varname, 'dmute_0');
+  assert.strictEqual(byId('b_dmute_0').saved_attribute_attributes.valueof.parameter_shortname, 'Return 1');
+  assert.strictEqual(byId('b_unmute_all').saved_attribute_attributes.valueof.parameter_shortname, 'Unmute All');
+  assert.deepStrictEqual(byId('b_unmute_all').presentation_rect, [304, 142, 128, 20]);
+  assert.strictEqual(patcher.openrect[3], 169);
+  assert.strictEqual(patcher.devicewidth, 436);
+});
+test('Device view: every presentation control fits Live\'s fixed 169 px height', () => {
+  const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
+  const i = raw.indexOf('ptch');
+  const len = raw.readUInt32LE(i + 4);
+  const patcher = JSON.parse(raw.slice(i + 8, i + 8 + len).toString('utf8').replace(/\0+$/, '')).patcher;
+  assert.strictEqual(patcher.openrect[3], 169);
+  const HEIGHT = 169;
+  const presented = patcher.boxes
+    .map(b => b.box)
+    .filter(b => b.presentation && b.presentation_rect);
+  assert.ok(presented.length > 20, 'expected the device-view controls');
+  for (const b of presented) {
+    const [x, y, w, h] = b.presentation_rect;
+    assert.ok(y >= 0, `${b.id} y=${y}`);
+    assert.ok(y + h <= HEIGHT, `${b.id} bottom ${y + h} exceeds ${HEIGHT}`);
+    assert.ok(x + w <= patcher.devicewidth + 1e-9, `${b.id} right edge past device width`);
+  }
+  // Group 2x2 sits under status and left of the return column; no overlap with status.
+  const status = presented.find(b => b.id === 'val_status');
+  const drums = presented.find(b => b.id === 'b_dgroup_drums');
+  assert.ok(status.presentation_rect[1] + status.presentation_rect[3] <= drums.presentation_rect[1]);
+  assert.ok(drums.presentation_rect[0] + drums.presentation_rect[2] <= 304);
+});
+test('Device view: long router status messages fit in the two-line status box', () => {
+  const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
+  const i = raw.indexOf('ptch');
+  const len = raw.readUInt32LE(i + 4);
+  const patcher = JSON.parse(raw.slice(i + 8, i + 8 + len).toString('utf8').replace(/\0+$/, '')).patcher;
+  const status = patcher.boxes.map(b => b.box).find(b => b.id === 'val_status');
+  const [, , boxW, boxH] = status.presentation_rect;
+  const font = status.fontsize || 10;
+  assert.strictEqual(boxH, 40, 'two-line status height');
+  assert.strictEqual(boxW, 188);
+  // Ableton Sans at 10pt: ~0.55em average advance; use 6px/char as a conservative overestimate.
+  const pxPerChar = (6 * font) / 10;
+  const lineH = font + 2; // comment line box with a little leading
+  const linesAvail = Math.floor(boxH / lineH);
+  assert.ok(linesAvail >= 2, `need two lines, got ${linesAvail}`);
+  const msgs = [
+    'SCENES CHANGED: stop, check, RESCAN',
+    'Synced mid-play: relaunch for exact timing',
+    'Scene renamed: updates at Stop',
+    'UNMUTE ALL queued',
+    'Stopped: launch a scene',
+  ];
+  for (const msg of msgs) {
+    const need = Math.ceil((msg.length * pxPerChar) / boxW);
+    assert.ok(need <= linesAvail, `"${msg}" needs ${need} lines in ${boxW}x${boxH}`);
+  }
 });
