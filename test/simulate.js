@@ -619,27 +619,41 @@ test('Mixer: a group with no matching returns does nothing and says so', () => {
   const M = makeMixer([{ name: 'A - KICK' }], []); M.ctx.opened();
   M.ctx.group('vox');
   assert.deepStrictEqual(M.log, []);
-  assert.strictEqual(M.obj('status').msgs.set[0], 'VOX: no return named LV, BV, BVs');
+  assert.strictEqual(M.obj('status').msgs.set[0], 'VOX: no return named LV, BV, BVS_AD-LIBS');
   assert.strictEqual(M.obj('g_vox').msgs.activebgcolor.join(), OFFC);
 });
-test('Mixer: VOX group mutes LV and BVs (and still matches BV)', () => {
+test('Mixer: VOX group mutes LV and BVS_AD-LIBS (and still matches BV)', () => {
   const rets = [
-    { name: 'A - LV' }, { name: 'B - BVs' }, { name: 'C - BV' }, { name: 'D - BV LEAD' }
+    { name: 'A - LV' }, { name: 'B - BVS_AD-LIBS' }, { name: 'C - BV' }, { name: 'D - BV LEAD' }
   ];
   const M = makeMixer(rets, []); M.ctx.opened();
+  assert.deepStrictEqual(['name_0', 'name_1', 'name_2'].map(n => M.obj(n).msgs.set[0]),
+    ['LV', 'BVS_AD-LIBS', 'BV'], 'underscore and hyphen survive returnName');
   M.ctx.group('vox');
-  // Names are applied in GROUPS order: LV, BV, BVs.
+  // Names are applied in GROUPS order: LV, BV, BVS_AD-LIBS.
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 1], ['mute', 2, 1], ['mute', 1, 1]]);
   assert.strictEqual(rets[3].mute, undefined, 'BV LEAD is not a VOX name');
   assert.strictEqual(M.obj('g_vox').msgs.activebgcolor.join(), OFFC);
   M.ctx.group('vox');
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(3), [['mute', 0, 0], ['mute', 2, 0], ['mute', 1, 0]]);
 });
-test('Mixer: VOX with only BVs does not report BV as missing', () => {
-  const M = makeMixer([{ name: 'A - LV' }, { name: 'B - BVs' }], []); M.ctx.opened();
+test('Mixer: BVS_AD-LIBS matches with compact or spaced send-letter prefixes', () => {
+  const spaced = makeMixer([{ name: 'A - KICK' }, { name: 'B - SNARE' }, { name: 'C - BVS_AD-LIBS' }], []);
+  spaced.ctx.opened();
+  assert.strictEqual(spaced.obj('name_2').msgs.set[0], 'BVS_AD-LIBS');
+  spaced.ctx.group('vox');
+  assert.deepStrictEqual(spaced.log.filter(x => x[0] === 'mute'), [['mute', 2, 1]]);
+  const compact = makeMixer([{ name: 'A-KICK' }, { name: 'B-SNARE' }, { name: 'C-BVS_AD-LIBS' }], []);
+  compact.ctx.opened();
+  assert.strictEqual(compact.obj('name_2').msgs.set[0], 'BVS_AD-LIBS');
+  compact.ctx.group('vox');
+  assert.deepStrictEqual(compact.log.filter(x => x[0] === 'mute'), [['mute', 2, 1]]);
+});
+test('Mixer: VOX with only BVS_AD-LIBS does not report BV as missing', () => {
+  const M = makeMixer([{ name: 'A - LV' }, { name: 'B - BVS_AD-LIBS' }], []); M.ctx.opened();
   const missing = (M.obj('status').msgs.set[0].split('No return named')[1] || '');
   assert.ok(!/\bBV\b/.test(missing), missing);
-  assert.ok(!/\bBVs\b/.test(missing), missing);
+  assert.ok(!/BVS_AD-LIBS/i.test(missing), missing);
 });
 test('Mixer: does nothing to Live before the device has loaded', () => {
   const M = MIX(); M.ctx.scene(4); M.ctx.play(0); M.ctx.stop(0); M.ctx.mute(0); M.ctx.vol(0, 0.4); M.ctx.unmuteall(); M.ctx.group('drums'); M.ctx.poll();

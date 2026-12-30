@@ -21,13 +21,14 @@ var COLOR_OFF = [0.17, 0.17, 0.17, 1];
 var TEXT_ON = [0, 0, 0, 1];
 var TEXT_OFF = [0.6, 0.6, 0.6, 1];
 // Group mutes match the return's displayed name, ignoring case. "STRINGS + BRASS" is one name.
-// VOX matches LV, BV and BVs exactly (after stripping the send letter). BV and BVs are both
-// kept so sets named either way work; nothing else (e.g. "BV LEAD") is included.
+// VOX matches LV, BV and BVS_AD-LIBS exactly (after stripping the send letter). BV and
+// BVS_AD-LIBS are both kept so sets named either way work; nothing else (e.g. "BV LEAD")
+// is included. Underscore and hyphen in BVS_AD-LIBS are left intact by returnName().
 var GROUPS = [
 	{ id: "drums", label: "DRUMS", names: ["KICK", "SNARE", "PERC", "CYMBALS"] },
 	{ id: "bass", label: "BASS", names: ["BASS"] },
 	{ id: "mus", label: "MUS", names: ["KEYS", "SYNTHS", "GTR", "STRINGS + BRASS", "FX"] },
-	{ id: "vox", label: "VOX", names: ["LV", "BV", "BVs"] }
+	{ id: "vox", label: "VOX", names: ["LV", "BV", "BVS_AD-LIBS"] }
 ];
 // clip_trigger_quantization -> beats in one bar (4/4 bar = 4). Triplets are 2/3 of the parent.
 // 0 = None (immediate). Same enum PLAY's clip launches follow via Global Quantization.
@@ -310,13 +311,13 @@ function groupMembers(g) {
 			for (var h = 0; h < hits.length; h++) found.push(hits[h]);
 		}
 	}
-	// BV and BVs name the same backing-vox return in different sets. Finding either means
-	// the other is not "missing"; when neither exists, report both looked-for names.
-	if (g.id === "vox" && (hit.bv || hit.bvs)) {
+	// BV and BVS_AD-LIBS name the same backing-vox return in different sets. Finding either
+	// means the other is not "missing"; when neither exists, report both looked-for names.
+	if (g.id === "vox" && (hit.bv || hit["bvs_ad-libs"])) {
 		var kept = [];
 		for (var i = 0; i < missing.length; i++) {
 			var key = missing[i].toLowerCase();
-			if (key !== "bv" && key !== "bvs") kept.push(missing[i]);
+			if (key !== "bv" && key !== "bvs_ad-libs") kept.push(missing[i]);
 		}
 		missing = kept;
 	}
