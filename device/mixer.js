@@ -52,6 +52,7 @@ var UNMUTE_LEAD_MS = 20;
 var UNMUTE_TICK_MS = 10; // metro interval while a quantised unmute is armed
 var unmuteTarget = null; // song time at which a queued UNMUTE ALL should fire; null = none
 var unmuteQuant = null;  // clip_trigger_quantization captured when queued
+var unmuteServed = null; // boundary already unmuted early; ignore presses until it has passed
 var lastSongTime = null; // previous song time while queued, to detect jumps and loop wraps
 var lastTickMs = null;
 var unmuteIdle = { win: null, dev: null }; // colours captured before the first queued blink
@@ -533,18 +534,23 @@ function unmuteMetroBox() {
 	var parent = this.patcher.parentpatcher;
 	return parent ? parent.getnamed("mix_q_metro") : null;
 }
-// Short metro only while queued: idle adds no tick load. Interval is set each arm so a
-// rebuilt device still gets UNMUTE_TICK_MS even if the patch default differs.
+// Short metro only while queued: idle adds no tick load. Use the interval and active
+// attributes — a bare number on metro's left inlet sets the interval and starts it, so
+// message(10) would bang immediately and message(1) would also set the interval to 1 ms.
 function armUnmuteMetro() {
 	var m = unmuteMetroBox();
-	if (!m) return;
-	m.message(UNMUTE_TICK_MS);
-	m.message(1);
+	if (!m) {
+		post("MIXER: mix_q_metro missing (needs varname); UNMUTE ALL will not tick with the window closed\n");
+		return false;
+	}
+	m.message("interval", UNMUTE_TICK_MS);
+	m.message("active", 1); // Max bangs once immediately on start
+	return true;
 }
 function disarmUnmuteMetro() {
 	var m = unmuteMetroBox();
 	if (!m) return;
-	m.message(0);
+	m.message("active", 0);
 }
 function unmuteLeadBeats() {
 	return UNMUTE_LEAD_MS / 1000 * songTempo() / 60;
@@ -553,6 +559,14 @@ function unmuteLeadBeats() {
 // write can land on the boundary instead of one tick after it.
 function unmuteDue(now) {
 	return now + unmuteLeadBeats() + 1e-9 >= unmuteTarget;
+}
+// After an early fire, presses that would re-target the same boundary are ignored until that
+// boundary has passed. Stop, jump, or loop wrap clear the lock so a later press can queue.
+function clearUnmuteServedIfStale(now) {
+	if (unmuteServed === null) return;
+	if (!songPlaying()) { unmuteServed = null; return; }
+	if (now + 1e-9 >= unmuteServed) { unmuteServed = null; return; }
+	if (unmuteServed - now > unmuteLeadBeats() + JUMP_SLACK) unmuteServed = null;
 }
 function finishUnmuteQueue() {
 	unmuteTarget = null;
@@ -565,6 +579,7 @@ function finishUnmuteQueue() {
 }
 function applyUnmuteAll() {
 	var changed = [];
+	var served = unmuteTarget;
 	refresh();
 	// Use the observer-cached mute flags: a LiveAPI get per return on the fire path adds
 	// latency right when the drop should start. Observers keep strips[].muted current,
@@ -576,6 +591,7 @@ function applyUnmuteAll() {
 		}
 	}
 	finishUnmuteQueue();
+	if (served !== null) unmuteServed = served;
 	post("MIXER: UNMUTE ALL unmuted " + (changed.length ? changed.join(", ") : "nothing") + "\n");
 	return changed;
 }
@@ -695,7 +711,8 @@ function serviceUnmute() {
 // UNMUTE ALL: unmutes every return in the mixer. Follows Live's Global Quantization, the
 // same setting PLAY's clip launches use. Immediate when stopped or when quantization is
 // None. A second press while queued is ignored: the queue and its target stay as they are.
-// Individual M and group mutes stay instant.
+// After an early fire, presses stay ignored until that boundary has passed. Individual M
+// and group mutes stay instant.
 function unmuteall() {
 	if (!ready) { post("MIXER: UNMUTE ALL ignored, not ready\n"); return; }
 	refresh();
@@ -707,16 +724,25 @@ function unmuteall() {
 	var quant = songQuant();
 	var period = quantPeriodBeats(quant);
 	if (!playing || !period) {
+		unmuteServed = null;
 		applyUnmuteAll();
 		return;
 	}
 	var now = songTime();
+	clearUnmuteServedIfStale(now);
+	if (unmuteServed !== null) {
+		post("MIXER: UNMUTE ALL ignored, already unmuted for this boundary\n");
+		return;
+	}
 	unmuteQuant = quant;
 	unmuteTarget = nextQuantBoundary(now, period);
 	lastSongTime = now;
 	lastTickMs = Date.now();
-	armUnmuteMetro();
+	// Capture idle colours before arming: active 1 bangs immediately and may paint.
 	captureUnmuteIdle();
+	armUnmuteMetro();
+	// If the immediate bang already fired inside the lead, do not resurrect queued UI.
+	if (unmuteTarget === null) return;
 	paintUnmute();
 	setStatus("UNMUTE ALL queued");
 	post("MIXER: UNMUTE ALL queued for " + unmuteTarget + " (quant " + quant + ", lead " + UNMUTE_LEAD_MS + " ms)\n");
@@ -735,6 +761,7 @@ function notifydeleted() {
 	ready = false;
 	unmuteTarget = null;
 	unmuteQuant = null;
+	unmuteServed = null;
 	lastSongTime = null;
 	lastTickMs = null;
 	disarmUnmuteMetro();

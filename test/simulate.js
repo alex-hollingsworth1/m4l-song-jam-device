@@ -530,19 +530,37 @@ function makeMixer(returns, tracks, opts = {}) {
   }
   const sent = [];
   const clock = { now: 0 };
-  const metro = { running: 0, interval: null, msgs: [], message(...a) {
+  // Real Max metro: bare number on the left inlet sets the interval and starts (immediate
+  // bang). "interval" sets without starting. "active" 1/0 starts/stops; start bangs once.
+  const metro = { running: 0, interval: 10, msgs: [], onStart: null, message(...a) {
     this.msgs.push(a.slice());
+    if (a[0] === 'interval') {
+      this.interval = +a[1];
+      return;
+    }
+    if (a[0] === 'active') {
+      const on = a[1] ? 1 : 0;
+      if (on) {
+        this.running = 1;
+        if (this.onStart) this.onStart();
+      } else this.running = 0;
+      return;
+    }
     if (a.length === 1 && typeof a[0] === 'number') {
-      if (a[0] === 0 || a[0] === 1) this.running = a[0];
-      else this.interval = a[0];
+      if (a[0] === 0) { this.running = 0; return; }
+      this.interval = a[0];
+      this.running = 1;
+      if (this.onStart) this.onStart();
     }
   } };
-  const ctx = vm.createContext({ LiveAPI, Math, String, RegExp, Date: { now: () => clock.now }, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: n => {
+  const parentGet = n => {
     if (n === 'unmute all') return devObj('b_unmute_all');
-    if (n === 'mix_q_metro') return metro;
+    if (n === 'mix_q_metro') return opts.noMetro ? null : metro;
     return devObj(n);
-  } }, wind: { visible: opts.visible !== false, size: [1000, 736] } } });
+  };
+  const ctx = vm.createContext({ LiveAPI, Math, String, RegExp, Date: { now: () => clock.now }, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: parentGet }, wind: { visible: opts.visible !== false, size: [1000, 736] } } });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../device/mixer.js'), 'utf8'), ctx);
+  metro.onStart = () => ctx.tick();
   return { ctx, log, obj, devObj, posts, returns, tracks, watchers, sent, clock, song, metro };
 }
 const RETS = () => [{ name: 'A-KICK' }, { name: 'B - Bass', mute: 1 }, { name: 'C-VOX' }];
@@ -717,6 +735,8 @@ test('Mixer: UNMUTE ALL waits for Global Quantization like PLAY, then unmutes on
   assert.strictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
   assert.strictEqual(M.metro.running, 1);
   assert.strictEqual(M.metro.interval, M.ctx.UNMUTE_TICK_MS);
+  assert.ok(M.metro.msgs.some(m => m[0] === 'interval' && m[1] === M.ctx.UNMUTE_TICK_MS));
+  assert.ok(M.metro.msgs.some(m => m[0] === 'active' && m[1] === 1));
   M.song.time = 7.9; M.ctx.tick();
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
   M.song.time = 8.0; M.ctx.tick();
@@ -757,6 +777,70 @@ test('Mixer: a second UNMUTE ALL while queued does not restart the metro', () =>
   M.ctx.unmuteall();
   assert.strictEqual(M.metro.msgs.length, armed, 'ignored press does not re-arm');
   assert.strictEqual(M.metro.running, 1);
+});
+test('Mixer: arming the quant metro does not leave a stale queued status after an immediate fire', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  // Already inside the 20 ms lead at 120 BPM (0.04 beats): active 1 bangs tick immediately.
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 7.97, quant: 4, tempo: 120 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+  assert.notStrictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
+  assert.strictEqual(M.metro.running, 0);
+});
+test('Mixer: missing mix_q_metro is reported, not silent', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { noMetro: true, song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 8, 'still queued for poll while the window is open');
+  assert.ok(M.posts.some(p => /mix_q_metro missing/.test(p)));
+});
+test('Mixer: a press after early fire is ignored until that boundary has passed', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4, tempo: 120 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  M.song.time = 7.97; M.clock.now = 1385; M.ctx.tick();
+  assert.strictEqual(M.ctx.unmuteServed, 8);
+  M.log.length = 0;
+  // Remute and press again before the served boundary: must not re-queue the same hit.
+  rets[0].mute = 1; M.ctx.strips[0].muted = true;
+  M.song.time = 7.98; M.clock.now = 1390; M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
+  assert.ok(M.posts.some(p => /already unmuted for this boundary/.test(p)));
+  // After the boundary, a new press may queue the next one.
+  M.song.time = 8.01; M.clock.now = 1405; M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteServed, null);
+  assert.strictEqual(M.ctx.unmuteTarget, 12);
+});
+test('Mixer: stop, jump, or loop wrap clears the served-boundary lock', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  let M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4, tempo: 120 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  M.song.time = 7.97; M.clock.now = 1385; M.ctx.tick();
+  assert.strictEqual(M.ctx.unmuteServed, 8);
+  rets[0].mute = 1; M.ctx.strips[0].muted = true;
+  M.song.playing = 0; M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteServed, null);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(-1), [['mute', 0, 0]]);
+
+  M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 5.2, quant: 4, tempo: 120 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  M.song.time = 7.97; M.clock.now = 1385; M.ctx.tick();
+  M.returns[0].mute = 1; M.ctx.strips[0].muted = true;
+  M.song.time = 3; M.clock.now = 2000; M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteServed, null, 'jump away clears the lock');
+  assert.strictEqual(M.ctx.unmuteTarget, 4);
+
+  M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], {
+    song: { playing: 1, time: 5.2, quant: 4, tempo: 120, loop: 1, loop_start: 0, loop_length: 8 }
+  }); M.ctx.opened();
+  M.ctx.unmuteall();
+  M.song.time = 7.97; M.clock.now = 1385; M.ctx.tick();
+  M.returns[0].mute = 1; M.ctx.strips[0].muted = true;
+  M.song.time = 0.05; M.clock.now = 1425; M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteServed, null, 'loop wrap clears the lock');
+  assert.strictEqual(M.ctx.unmuteTarget, 4);
 });
 test('Mixer: UNMUTE ALL follows finer Global Quantization (1/4)', () => {
   const rets = [{ name: 'A - KICK', mute: 1 }];
@@ -1169,6 +1253,7 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.strictEqual(byId('m_g_drums').text, 'group drums');
   assert.strictEqual(byId('m_g_vox').text, 'group vox');
   assert.strictEqual(byId('mix_q_metro').text, 'metro 10');
+  assert.strictEqual(byId('mix_q_metro').varname, 'mix_q_metro', 'getnamed needs varname, not only the box id');
   assert.strictEqual(byId('mix_q_defer').text, 'defer');
   assert.strictEqual(byId('m_mix_tick').text, 'tick');
   assert.strictEqual(byId('m_mix_q_on'), undefined, 'metro is armed from mixer.js, not on device load');
