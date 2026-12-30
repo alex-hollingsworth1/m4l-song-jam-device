@@ -530,9 +530,20 @@ function makeMixer(returns, tracks, opts = {}) {
   }
   const sent = [];
   const clock = { now: 0 };
-  const ctx = vm.createContext({ LiveAPI, Math, String, RegExp, Date: { now: () => clock.now }, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: n => n === 'unmute all' ? devObj('b_unmute_all') : devObj(n) }, wind: { visible: opts.visible !== false, size: [1000, 736] } } });
+  const metro = { running: 0, interval: null, msgs: [], message(...a) {
+    this.msgs.push(a.slice());
+    if (a.length === 1 && typeof a[0] === 'number') {
+      if (a[0] === 0 || a[0] === 1) this.running = a[0];
+      else this.interval = a[0];
+    }
+  } };
+  const ctx = vm.createContext({ LiveAPI, Math, String, RegExp, Date: { now: () => clock.now }, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: n => {
+    if (n === 'unmute all') return devObj('b_unmute_all');
+    if (n === 'mix_q_metro') return metro;
+    return devObj(n);
+  } }, wind: { visible: opts.visible !== false, size: [1000, 736] } } });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../device/mixer.js'), 'utf8'), ctx);
-  return { ctx, log, obj, devObj, posts, returns, tracks, watchers, sent, clock, song };
+  return { ctx, log, obj, devObj, posts, returns, tracks, watchers, sent, clock, song, metro };
 }
 const RETS = () => [{ name: 'A-KICK' }, { name: 'B - Bass', mute: 1 }, { name: 'C-VOX' }];
 const TRKS = () => [{ name: 'DRUMS', group: 1 }, { name: 'kick', clips: [3, 7] }, { name: 'KICK', clips: [7] }, { name: 'KICK SYNTH', midi: 1, clips: [3] },
@@ -704,12 +715,48 @@ test('Mixer: UNMUTE ALL waits for Global Quantization like PLAY, then unmutes on
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [], 'not yet');
   assert.strictEqual(M.ctx.unmuteTarget, 8);
   assert.strictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
+  assert.strictEqual(M.metro.running, 1);
+  assert.strictEqual(M.metro.interval, M.ctx.UNMUTE_TICK_MS);
   M.song.time = 7.9; M.ctx.tick();
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
   M.song.time = 8.0; M.ctx.tick();
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0], ['mute', 1, 0]]);
   assert.strictEqual(M.ctx.unmuteTarget, null);
+  assert.strictEqual(M.metro.running, 0, 'metro stops when the queue ends');
   assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
+});
+test('Mixer: UNMUTE ALL fires slightly early so the write is not one tick late', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4, tempo: 120 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 8);
+  // Advance the wall clock with song time so the step is not treated as a jump.
+  // 20 ms lead at 120 BPM is 0.04 beats; 7.97 is inside the lead, 7.9 is not.
+  M.song.time = 7.9; M.clock.now = 1350; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
+  M.song.time = 7.97; M.clock.now = 1385; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+  assert.strictEqual(M.metro.running, 0);
+});
+test('Mixer: UNMUTE ALL early lead scales with tempo', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4, tempo: 60 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  // 20 ms at 60 BPM is 0.02 beats; 7.97 is still outside the lead.
+  M.song.time = 7.97; M.clock.now = 2770; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
+  M.song.time = 7.985; M.clock.now = 2785; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+});
+test('Mixer: a second UNMUTE ALL while queued does not restart the metro', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  const armed = M.metro.msgs.length;
+  M.ctx.unmuteall();
+  assert.strictEqual(M.metro.msgs.length, armed, 'ignored press does not re-arm');
+  assert.strictEqual(M.metro.running, 1);
 });
 test('Mixer: UNMUTE ALL follows finer Global Quantization (1/4)', () => {
   const rets = [{ name: 'A - KICK', mute: 1 }];
@@ -1121,8 +1168,12 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.deepStrictEqual(byId('g_vox').presentation_rect, [850, 128, 118, 42]);
   assert.strictEqual(byId('m_g_drums').text, 'group drums');
   assert.strictEqual(byId('m_g_vox').text, 'group vox');
-  assert.strictEqual(byId('mix_q_metro').text, 'metro 50');
+  assert.strictEqual(byId('mix_q_metro').text, 'metro 10');
+  assert.strictEqual(byId('mix_q_defer').text, 'defer');
   assert.strictEqual(byId('m_mix_tick').text, 'tick');
+  assert.strictEqual(byId('m_mix_q_on'), undefined, 'metro is armed from mixer.js, not on device load');
+  const tickLine = patcher.lines.find(l => l.patchline.source[0] === 'm_mix_tick');
+  assert.deepStrictEqual(tickLine.patchline.destination, ['big', 10], 'tick skips the shared command deferlow');
   assert.ok(byId('win_js').text.includes(' g_drums'));
   assert.strictEqual(byId('val_0').fontsize, 44);
   assert.strictEqual(byId('val_2').fontsize, 26);
