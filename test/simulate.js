@@ -1192,6 +1192,22 @@ test('Device group switches: a missing group resets the switch and says so', () 
   assert.strictEqual(M.obj('status').msgs.set[0], 'VOX: no return named LV, BV, BVS_AD-LIBS');
   assert.deepStrictEqual(M.devObj('dgroup_vox').msgs.set, [0]);
 });
+test('Device group switches: a stored on after ready does not unmute a partly muted group', () => {
+  const rets = [
+    { name: 'A - KICK' }, { name: 'B - SNARE', mute: 1 },
+    { name: 'C - PERC', mute: 1 }, { name: 'D - CYMBALS' }
+  ];
+  const M = makeMixer(rets, [], { visible: false }); M.ctx.init();
+  assert.deepStrictEqual(M.devObj('dgroup_drums').msgs.set, [1], 'lamp is on while any return is open');
+  M.log.length = 0;
+  // Live may recall the saved switch value after init has set ready.
+  M.ctx.groupactive('drums', 1);
+  assert.deepStrictEqual(M.log, [], 'already on: must not unmute the muted returns');
+  assert.strictEqual(rets[1].mute, 1);
+  assert.strictEqual(rets[2].mute, 1);
+  M.ctx.groupactive('drums', 0);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 1], ['mute', 3, 1]]);
+});
 test('A rename while stopped rescans by itself', () => {
   const L = makeLive(); assert.strictEqual(L.ctx.MAP[7], undefined);
   rename(L, 7, 'VERSE 1 JAM VOX'); assert.strictEqual(L.ctx.MAP[7].kind, 'jam');
@@ -1346,12 +1362,12 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.ok(!win.includes('mix_head'));
   assert.deepStrictEqual(byId('b_song').presentation_rect, [6, 6, 47, 30]);
   assert.deepStrictEqual(byId('b_jam').presentation_rect, [56, 6, 46, 30]);
-  // Device-view group mutes: MIDI-mappable switches under the return switches.
+  // Device-view group mutes: third column beside the return switches (Live height is fixed).
   const groups = [
-    ['drums', 'DRUMS', 'DRUMS Group Active', [304, 142, 62, 20]],
-    ['bass', 'BASS', 'BASS Group Active', [370, 142, 62, 20]],
-    ['mus', 'MUS', 'MUS Group Active', [304, 165, 62, 20]],
-    ['vox', 'VOX', 'VOX Group Active', [370, 165, 62, 20]],
+    ['drums', 'DRUMS', 'DRUMS Group Active', [436, 4, 62, 20]],
+    ['bass', 'BASS', 'BASS Group Active', [502, 4, 62, 20]],
+    ['mus', 'MUS', 'MUS Group Active', [436, 27, 62, 20]],
+    ['vox', 'VOX', 'VOX Group Active', [502, 27, 62, 20]],
   ];
   for (const [id, label, longname, rect] of groups) {
     const b = byId('b_dgroup_' + id);
@@ -1372,6 +1388,25 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.strictEqual(byId('b_dmute_0').varname, 'dmute_0');
   assert.strictEqual(byId('b_dmute_0').saved_attribute_attributes.valueof.parameter_shortname, 'Return 1');
   assert.strictEqual(byId('b_unmute_all').saved_attribute_attributes.valueof.parameter_shortname, 'Unmute All');
-  assert.deepStrictEqual(byId('b_unmute_all').presentation_rect, [304, 188, 128, 20]);
-  assert.strictEqual(patcher.openrect[3], 215);
+  assert.deepStrictEqual(byId('b_unmute_all').presentation_rect, [436, 50, 128, 20]);
+  assert.strictEqual(patcher.openrect[3], 169);
+  assert.strictEqual(patcher.devicewidth, 570);
+});
+test('Device view: every presentation control fits Live\'s fixed 169 px height', () => {
+  const raw = fs.readFileSync(path.join(__dirname, '../device/SongJamRouter.amxd'));
+  const i = raw.indexOf('ptch');
+  const len = raw.readUInt32LE(i + 4);
+  const patcher = JSON.parse(raw.slice(i + 8, i + 8 + len).toString('utf8').replace(/\0+$/, '')).patcher;
+  assert.strictEqual(patcher.openrect[3], 169);
+  const HEIGHT = 169;
+  const presented = patcher.boxes
+    .map(b => b.box)
+    .filter(b => b.presentation && b.presentation_rect);
+  assert.ok(presented.length > 20, 'expected the device-view controls');
+  for (const b of presented) {
+    const [x, y, w, h] = b.presentation_rect;
+    assert.ok(y >= 0, `${b.id} y=${y}`);
+    assert.ok(y + h <= HEIGHT, `${b.id} bottom ${y + h} exceeds ${HEIGHT}`);
+    assert.ok(x + w <= patcher.devicewidth + 1e-9, `${b.id} right edge past device width`);
+  }
 });

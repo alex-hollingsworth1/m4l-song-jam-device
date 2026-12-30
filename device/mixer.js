@@ -510,8 +510,8 @@ function group(id) {
 	applyGroupMute(mem.found, mute);
 }
 // From the device's MIDI-mappable group switches: 1 = group playing (any return open),
-// 0 = all muted. Sets the state rather than flipping it, so a repeated, late, or load-time
-// message cannot invert the mutes. Same mute writes as group() once the desired state is known.
+// 0 = all muted. Matches the lamp, not "every return unmuted": a stored on=1 recalled
+// after ready must not unmute a partly muted group. No-op when Live already matches.
 function groupactive(id, on) {
 	if (!ready) return;
 	refresh();
@@ -524,7 +524,13 @@ function groupactive(id, on) {
 		if (dev) dev.message("set", 0);
 		return;
 	}
-	applyGroupMute(mem.found, on ? 0 : 1);
+	var open = false, i;
+	for (i = 0; i < mem.found.length; i++) {
+		if (!first(at(returnPath(mem.found[i])).get("mute"))) { open = true; break; }
+	}
+	var wantOn = !!on;
+	if (wantOn === open) return;
+	applyGroupMute(mem.found, wantOn ? 0 : 1);
 }
 function applyGroupMute(found, mute) {
 	for (var i = 0; i < found.length; i++) {
