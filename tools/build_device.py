@@ -13,9 +13,8 @@ def add(box_id, **attrs):
     boxes.append({"box": {"id": box_id, **attrs}})
 
 
-def obj(box_id, text, inlets, outlets, x, y, outlettype=None):
-    add(
-        box_id,
+def obj(box_id, text, inlets, outlets, x, y, outlettype=None, varname=None):
+    attrs = dict(
         maxclass="newobj",
         text=text,
         numinlets=inlets,
@@ -23,6 +22,10 @@ def obj(box_id, text, inlets, outlets, x, y, outlettype=None):
         outlettype=outlettype or [""] * outlets,
         patching_rect=[x, y, 150, 22],
     )
+    # getnamed looks up varname, not the JSON box id. Set it when JS must find the object.
+    if varname is not None:
+        attrs["varname"] = varname
+    add(box_id, **attrs)
 
 
 def msg(box_id, text, x, y):
@@ -492,18 +495,17 @@ wire("mix_cmd_defer", "big", 0, 10)
 msg("m_mix_init", "init", 900, 340)
 wire("thisdevice", "m_mix_init")
 wire("m_mix_init", "mix_cmd_defer")
-# Quantised UNMUTE ALL: a 50 ms tick via deferlow (same path as the router), so the
-# unmute can land on Global Quantization with the window closed. Mute has no Live-side
-# quantisation, unlike clip fire, so the mixer must schedule the write itself.
-msg("m_mix_q_on", "1", 1050, 60)
-obj("mix_q_metro", "metro 50", 2, 1, 1050, 95, ["bang"])
-obj("mix_q_defer", "deferlow", 1, 1, 1050, 125)
+# Quantised UNMUTE ALL: mixer.js arms this metro only while a unmute is queued (no idle
+# load). Mute has no Live-side quantisation, unlike clip fire, so the mixer schedules the
+# write itself. Use defer (not deferlow) and skip the shared command deferlow so the fire
+# path is one low-priority hop; LiveAPI still cannot run on the high-priority scheduler.
+# varname is required: getnamed does not see the JSON box id.
+obj("mix_q_metro", "metro 10", 2, 1, 1050, 95, ["bang"], varname="mix_q_metro")
+obj("mix_q_defer", "defer", 1, 1, 1050, 125)
 msg("m_mix_tick", "tick", 1050, 155)
-wire("thisdevice", "m_mix_q_on")
-wire("m_mix_q_on", "mix_q_metro")
 wire("mix_q_metro", "mix_q_defer")
 wire("mix_q_defer", "m_mix_tick")
-wire("m_mix_tick", "mix_cmd_defer")
+wire("m_mix_tick", "big", 0, 10)
 for i in range(12):
     col, row = i % 2, i // 2
     button(
