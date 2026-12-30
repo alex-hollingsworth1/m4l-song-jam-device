@@ -211,12 +211,16 @@ def window_patcher(width, height, x=200.0, y=120.0):
 
 
 def scaling(width, height, names, x):
-    """Scales the named objects with the window. Starts when the window is first opened."""
+    """Scales the named objects with the window. Starts when the window is first opened.
+
+    win_js has three inlets: 0 = poll/place, 1 = Section text (same as val_0), 2 = Next text
+    (same as val_2). The label inlets mirror the router so font fit never reads a comment.
+    """
     msg("m_win_on", "1", x, 60)
     obj("win_metro", "metro 150", 2, 1, x, 95, ["bang"])
     obj("win_defer", "deferlow", 1, 1, x, 125)
     msg("m_poll", "poll", x, 155)
-    obj("win_js", f"js big_window.js {width} {height} " + " ".join(names), 1, 1, x, 185)
+    obj("win_js", f"js big_window.js {width} {height} " + " ".join(names), 3, 1, x, 185)
     wire("in_cfg", "m_win_on")
     wire("m_win_on", "win_metro")
     wire("win_metro", "win_defer")
@@ -359,7 +363,10 @@ def big_view():
     mixer_names.append("unmute_all")
 
     scaling(WINDOW_W, WINDOW_H, router_names + mixer_names, 400)
-    wire("mix_js", "win_js")  # "place" messages for the strips
+    wire("mix_js", "win_js")  # "place" messages for the strips (inlet 0)
+    # Same Section/Next messages the comments get, for font fitting without getattr("text").
+    wire("in_0", "win_js", 0, 1)
+    wire("in_2", "win_js", 0, 2)
 
     # Mixer buttons reach mixer.js directly; only the router's buttons use the outlet.
     mixer_msgs = {"m_" + n for n in mixer_names}
