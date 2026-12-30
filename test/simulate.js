@@ -530,25 +530,12 @@ function makeMixer(returns, tracks, opts = {}) {
   }
   const sent = [];
   const clock = { now: 0 };
-  // Real Max metro: bare number on the left inlet sets the interval and starts (immediate
-  // bang). "interval" sets without starting. "active" 1/0 starts/stops; start bangs once.
+  // Real Max metro (for this device): patch text sets the interval ("metro 10"). A bare
+  // number on the left inlet only starts (non-zero, immediate bang) or stops (0).
   const metro = { running: 0, interval: 10, msgs: [], onStart: null, message(...a) {
     this.msgs.push(a.slice());
-    if (a[0] === 'interval') {
-      this.interval = +a[1];
-      return;
-    }
-    if (a[0] === 'active') {
-      const on = a[1] ? 1 : 0;
-      if (on) {
-        this.running = 1;
-        if (this.onStart) this.onStart();
-      } else this.running = 0;
-      return;
-    }
     if (a.length === 1 && typeof a[0] === 'number') {
       if (a[0] === 0) { this.running = 0; return; }
-      this.interval = a[0];
       this.running = 1;
       if (this.onStart) this.onStart();
     }
@@ -734,14 +721,14 @@ test('Mixer: UNMUTE ALL waits for Global Quantization like PLAY, then unmutes on
   assert.strictEqual(M.ctx.unmuteTarget, 8);
   assert.strictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
   assert.strictEqual(M.metro.running, 1);
-  assert.strictEqual(M.metro.interval, M.ctx.UNMUTE_TICK_MS);
-  assert.ok(M.metro.msgs.some(m => m[0] === 'interval' && m[1] === M.ctx.UNMUTE_TICK_MS));
-  assert.ok(M.metro.msgs.some(m => m[0] === 'active' && m[1] === 1));
+  assert.strictEqual(M.metro.interval, 10, 'patch metro 10; message(1) does not change interval');
+  assert.ok(M.metro.msgs.some(m => m.length === 1 && m[0] === 1));
   M.song.time = 7.9; M.ctx.tick();
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
   M.song.time = 8.0; M.ctx.tick();
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0], ['mute', 1, 0]]);
   assert.strictEqual(M.ctx.unmuteTarget, null);
+  assert.strictEqual(M.ctx.unmuteServed, null, 'on-boundary fire does not set the early-fire lock');
   assert.strictEqual(M.metro.running, 0, 'metro stops when the queue ends');
   assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
 });
@@ -780,13 +767,33 @@ test('Mixer: a second UNMUTE ALL while queued does not restart the metro', () =>
 });
 test('Mixer: arming the quant metro does not leave a stale queued status after an immediate fire', () => {
   const rets = [{ name: 'A - KICK', mute: 1 }];
-  // Already inside the 20 ms lead at 120 BPM (0.04 beats): active 1 bangs tick immediately.
+  // Already inside the 20 ms lead at 120 BPM (0.04 beats): message(1) bangs tick immediately.
   const M = makeMixer(rets, [], { song: { playing: 1, time: 7.97, quant: 4, tempo: 120 } }); M.ctx.opened();
   M.ctx.unmuteall();
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
   assert.strictEqual(M.ctx.unmuteTarget, null);
   assert.notStrictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
   assert.strictEqual(M.metro.running, 0);
+});
+test('Mixer: stop or quant None while queued does not set the served-boundary lock', () => {
+  let M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 5.2, quant: 4 } });
+  M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 8);
+  M.song.playing = 0; M.ctx.tick();
+  assert.strictEqual(M.ctx.unmuteServed, null);
+  M.returns[0].mute = 1; M.ctx.strips[0].muted = true;
+  M.song.playing = 1; M.song.time = 5.5; M.clock.now = 100; M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 8, 'press after stop-while-queued is not ignored');
+
+  M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 5.2, quant: 4 } });
+  M.ctx.opened();
+  M.ctx.unmuteall();
+  M.song.quant = 0; M.ctx.tick();
+  assert.strictEqual(M.ctx.unmuteServed, null);
+  M.returns[0].mute = 1; M.ctx.strips[0].muted = true;
+  M.song.quant = 4; M.song.time = 5.3; M.clock.now = 50; M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 8, 'press after quant-None-while-queued is not ignored');
 });
 test('Mixer: missing mix_q_metro is reported, not silent', () => {
   const rets = [{ name: 'A - KICK', mute: 1 }];

@@ -534,23 +534,22 @@ function unmuteMetroBox() {
 	var parent = this.patcher.parentpatcher;
 	return parent ? parent.getnamed("mix_q_metro") : null;
 }
-// Short metro only while queued: idle adds no tick load. Use the interval and active
-// attributes — a bare number on metro's left inlet sets the interval and starts it, so
-// message(10) would bang immediately and message(1) would also set the interval to 1 ms.
+// Short metro only while queued: idle adds no tick load. The patch is "metro 10"; a bare
+// number on the left inlet only starts (non-zero) or stops (0) it — it does not set the
+// interval. message(1) bangs once immediately on start.
 function armUnmuteMetro() {
 	var m = unmuteMetroBox();
 	if (!m) {
 		post("MIXER: mix_q_metro missing (needs varname); UNMUTE ALL will not tick with the window closed\n");
 		return false;
 	}
-	m.message("interval", UNMUTE_TICK_MS);
-	m.message("active", 1); // Max bangs once immediately on start
+	m.message(1);
 	return true;
 }
 function disarmUnmuteMetro() {
 	var m = unmuteMetroBox();
 	if (!m) return;
-	m.message("active", 0);
+	m.message(0);
 }
 function unmuteLeadBeats() {
 	return UNMUTE_LEAD_MS / 1000 * songTempo() / 60;
@@ -577,7 +576,9 @@ function finishUnmuteQueue() {
 	restoreUnmuteIdle();
 	setStatus("");
 }
-function applyUnmuteAll() {
+// early: true only when firing before the boundary for timing (unmuteDue lead). Stop or
+// quantization None while queued must not set the lock, or a later press can be ignored.
+function applyUnmuteAll(early) {
 	var changed = [];
 	var served = unmuteTarget;
 	refresh();
@@ -591,7 +592,7 @@ function applyUnmuteAll() {
 		}
 	}
 	finishUnmuteQueue();
-	if (served !== null) unmuteServed = served;
+	if (early && served !== null) unmuteServed = served;
 	post("MIXER: UNMUTE ALL unmuted " + (changed.length ? changed.join(", ") : "nothing") + "\n");
 	return changed;
 }
@@ -687,7 +688,7 @@ function serviceUnmute() {
 		}
 		recomputeUnmuteTarget(now);
 		if (unmuteTarget === null) return;
-		if (unmuteDue(now)) { applyUnmuteAll(); return; }
+		if (unmuteDue(now)) { applyUnmuteAll(now + 1e-9 < unmuteTarget); return; }
 		paintUnmute();
 		return;
 	}
@@ -703,7 +704,7 @@ function serviceUnmute() {
 	}
 
 	if (unmuteDue(now)) {
-		applyUnmuteAll();
+		applyUnmuteAll(now + 1e-9 < unmuteTarget);
 		return;
 	}
 	paintUnmute();
@@ -738,7 +739,7 @@ function unmuteall() {
 	unmuteTarget = nextQuantBoundary(now, period);
 	lastSongTime = now;
 	lastTickMs = Date.now();
-	// Capture idle colours before arming: active 1 bangs immediately and may paint.
+	// Capture idle colours before arming: message(1) bangs immediately and may paint.
 	captureUnmuteIdle();
 	armUnmuteMetro();
 	// If the immediate bang already fired inside the lead, do not resurrect queued UI.
