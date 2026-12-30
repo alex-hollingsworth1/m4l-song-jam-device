@@ -470,6 +470,7 @@ test('Title: never part of the song, so RESTART on Intro repeats Intro, not the 
 
 // ---- mixer.js ----
 // returns: [{ name, mute }]; tracks: [{ name, group, midi, clips: [slot], playing }]
+// opts.song: { playing, time, quant, num, den } for quantised UNMUTE ALL
 function makeMixer(returns, tracks, opts = {}) {
   const log = [], objs = {}, posts = [];
   const mk = () => ({ hidden: 0, msgs: {}, message(m, ...a) { this.msgs[m] = a; } });
@@ -477,6 +478,7 @@ function makeMixer(returns, tracks, opts = {}) {
   const devObjs = {};
   const devObj = n => devObjs[n] || (devObjs[n] = mk());
   const watchers = [];
+  const song = Object.assign({ playing: 0, time: 0, quant: 4, num: 4, den: 4 }, opts.song || {});
   const tr = /^live_set tracks (\d+)$/, rt = /^live_set return_tracks (\d+)$/, slot = /^live_set tracks (\d+) clip_slots (\d+)$/;
   const vol = /^live_set return_tracks (\d+) mixer_device volume$/;
   const ids = (list, base) => list.flatMap((t, i) => ['id', t.id || base + i]);
@@ -489,7 +491,12 @@ function makeMixer(returns, tracks, opts = {}) {
     getstring() { let m; if ((m = rt.exec(this.path))) return returns[+m[1]].name; return tracks[+tr.exec(this.path)[1]].name; }
     get(n) {
       let m;
-      if (this.path === 'live_set') return n === 'tracks' ? ids(tracks, 100) : ids(returns, 500);
+      if (this.path === 'live_set') {
+        if (n === 'tracks') return ids(tracks, 100);
+        if (n === 'return_tracks') return ids(returns, 500);
+        return [{ is_playing: song.playing, current_song_time: song.time, clip_trigger_quantization: song.quant,
+          signature_numerator: song.num, signature_denominator: song.den }[n] ?? 0];
+      }
       if ((m = slot.exec(this.path))) return [(tracks[+m[1]].clips || []).includes(+m[2]) ? 1 : 0];
       if ((m = vol.exec(this.path))) {
         const r = returns[+m[1]];
@@ -519,9 +526,9 @@ function makeMixer(returns, tracks, opts = {}) {
   }
   const sent = [];
   const clock = { now: 0 };
-  const ctx = vm.createContext({ LiveAPI, Math, String, RegExp, Date: { now: () => clock.now }, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: devObj }, wind: { visible: opts.visible !== false, size: [1000, 736] } } });
+  const ctx = vm.createContext({ LiveAPI, Math, String, RegExp, Date: { now: () => clock.now }, post: s => posts.push(s), outlet: (...a) => sent.push(a), patcher: { getnamed: obj, parentpatcher: { getnamed: n => n === 'unmute all' ? devObj('b_unmute_all') : devObj(n) }, wind: { visible: opts.visible !== false, size: [1000, 736] } } });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../device/mixer.js'), 'utf8'), ctx);
-  return { ctx, log, obj, devObj, posts, returns, tracks, watchers, sent, clock };
+  return { ctx, log, obj, devObj, posts, returns, tracks, watchers, sent, clock, song };
 }
 const RETS = () => [{ name: 'A-KICK' }, { name: 'B - Bass', mute: 1 }, { name: 'C-VOX' }];
 const TRKS = () => [{ name: 'DRUMS', group: 1 }, { name: 'kick', clips: [3, 7] }, { name: 'KICK', clips: [7] }, { name: 'KICK SYNTH', midi: 1, clips: [3] },
@@ -612,8 +619,27 @@ test('Mixer: a group with no matching returns does nothing and says so', () => {
   const M = makeMixer([{ name: 'A - KICK' }], []); M.ctx.opened();
   M.ctx.group('vox');
   assert.deepStrictEqual(M.log, []);
-  assert.strictEqual(M.obj('status').msgs.set[0], 'VOX: no return named LV, BV');
+  assert.strictEqual(M.obj('status').msgs.set[0], 'VOX: no return named LV, BV, BVs');
   assert.strictEqual(M.obj('g_vox').msgs.activebgcolor.join(), OFFC);
+});
+test('Mixer: VOX group mutes LV and BVs (and still matches BV)', () => {
+  const rets = [
+    { name: 'A - LV' }, { name: 'B - BVs' }, { name: 'C - BV' }, { name: 'D - BV LEAD' }
+  ];
+  const M = makeMixer(rets, []); M.ctx.opened();
+  M.ctx.group('vox');
+  // Names are applied in GROUPS order: LV, BV, BVs.
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 1], ['mute', 2, 1], ['mute', 1, 1]]);
+  assert.strictEqual(rets[3].mute, undefined, 'BV LEAD is not a VOX name');
+  assert.strictEqual(M.obj('g_vox').msgs.activebgcolor.join(), OFFC);
+  M.ctx.group('vox');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(3), [['mute', 0, 0], ['mute', 2, 0], ['mute', 1, 0]]);
+});
+test('Mixer: VOX with only BVs does not report BV as missing', () => {
+  const M = makeMixer([{ name: 'A - LV' }, { name: 'B - BVs' }], []); M.ctx.opened();
+  const missing = (M.obj('status').msgs.set[0].split('No return named')[1] || '');
+  assert.ok(!/\bBV\b/.test(missing), missing);
+  assert.ok(!/\bBVs\b/.test(missing), missing);
 });
 test('Mixer: does nothing to Live before the device has loaded', () => {
   const M = MIX(); M.ctx.scene(4); M.ctx.play(0); M.ctx.stop(0); M.ctx.mute(0); M.ctx.vol(0, 0.4); M.ctx.unmuteall(); M.ctx.group('drums'); M.ctx.poll();
@@ -640,6 +666,83 @@ test('Mixer: M toggles the return, and the lamp follows Live: yellow playing, gr
 test('Mixer: UNMUTE ALL unmutes only muted returns', () => {
   const M = MIX(); M.ctx.opened(); M.ctx.unmuteall(); assert.deepStrictEqual(M.log, [['mute', 1, 0]]);
   assert.strictEqual(M.obj('mute_1').msgs.activebgcolor.join(), YELLOW);
+});
+test('Mixer: UNMUTE ALL is immediate when stopped or when quantization is None', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }, { name: 'B - BASS', mute: 1 }];
+  let M = makeMixer(rets, [], { song: { playing: 0, time: 5, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0], ['mute', 1, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+  const rets2 = [{ name: 'A - KICK', mute: 1 }];
+  M = makeMixer(rets2, [], { song: { playing: 1, time: 5.2, quant: 0 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+});
+test('Mixer: UNMUTE ALL waits for Global Quantization like PLAY, then unmutes on the boundary', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }, { name: 'B - BASS', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [], 'not yet');
+  assert.strictEqual(M.ctx.unmuteTarget, 8);
+  assert.strictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
+  M.song.time = 7.9; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
+  M.song.time = 8.0; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0], ['mute', 1, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+  assert.strictEqual(M.obj('mute_0').msgs.activebgcolor.join(), YELLOW);
+});
+test('Mixer: UNMUTE ALL follows finer Global Quantization (1/4)', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.1, quant: 7 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 6);
+  M.song.time = 6; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+});
+test('Mixer: a second UNMUTE ALL while queued cancels; stop while queued unmutes now', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  let M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall(); assert.strictEqual(M.ctx.unmuteTarget, 8);
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [], 'cancelled, still muted');
+  assert.strictEqual(rets[0].mute, 1);
+  M = makeMixer([{ name: 'A - KICK', mute: 1 }], [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall(); assert.strictEqual(M.ctx.unmuteTarget, 8);
+  M.song.playing = 0; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+});
+test('Mixer: individual and group mutes stay instant while UNMUTE ALL is queued', () => {
+  const rets = [
+    { name: 'A - KICK', mute: 1 }, { name: 'B - SNARE', mute: 1 }, { name: 'C - LV' }
+  ];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall(); assert.strictEqual(M.ctx.unmuteTarget, 8);
+  M.ctx.mute(0);
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+  M.ctx.group('vox');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute').slice(1), [['mute', 2, 1]]);
+  assert.strictEqual(M.ctx.unmuteTarget, 8, 'queue still armed');
+});
+test('Mixer: UNMUTE ALL tick runs with the window closed', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { visible: false, song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.init();
+  M.ctx.unmuteall(); assert.strictEqual(M.ctx.unmuteTarget, 8);
+  M.song.time = 8; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+});
+test('Mixer: queued UNMUTE ALL blinks on the window and device buttons', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 1, quant: 4 } }); M.ctx.opened();
+  M.clock.now = 0; M.ctx.unmuteall(); M.ctx.tick();
+  assert.strictEqual(M.obj('unmute_all').msgs.activebgcolor.join(), YELLOW);
+  assert.strictEqual(M.devObj('b_unmute_all').msgs.activebgcolor.join(), YELLOW);
+  M.clock.now = 250;
+  M.ctx.tick();
+  assert.strictEqual(M.obj('unmute_all').msgs.activebgcolor.join(), OFFC);
 });
 test('Mixer: a hidden window does not rebuild, and a visible one does', () => {
   const rets = RETS();
@@ -926,6 +1029,8 @@ test('Window faders, title, and lamps match the agreed layout', () => {
   assert.deepStrictEqual(byId('g_vox').presentation_rect, [850, 128, 118, 42]);
   assert.strictEqual(byId('m_g_drums').text, 'group drums');
   assert.strictEqual(byId('m_g_vox').text, 'group vox');
+  assert.strictEqual(byId('mix_q_metro').text, 'metro 50');
+  assert.strictEqual(byId('m_mix_tick').text, 'tick');
   assert.ok(byId('win_js').text.includes(' g_drums'));
   assert.strictEqual(byId('val_0').fontsize, 44);
   assert.strictEqual(byId('val_2').fontsize, 26);

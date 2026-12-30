@@ -492,6 +492,18 @@ wire("mix_cmd_defer", "big", 0, 10)
 msg("m_mix_init", "init", 900, 340)
 wire("thisdevice", "m_mix_init")
 wire("m_mix_init", "mix_cmd_defer")
+# Quantised UNMUTE ALL: a 50 ms tick via deferlow (same path as the router), so the
+# unmute can land on Global Quantization with the window closed. Mute has no Live-side
+# quantisation, unlike clip fire, so the mixer must schedule the write itself.
+msg("m_mix_q_on", "1", 1050, 60)
+obj("mix_q_metro", "metro 50", 2, 1, 1050, 95, ["bang"])
+obj("mix_q_defer", "deferlow", 1, 1, 1050, 125)
+msg("m_mix_tick", "tick", 1050, 155)
+wire("thisdevice", "m_mix_q_on")
+wire("m_mix_q_on", "mix_q_metro")
+wire("mix_q_metro", "mix_q_defer")
+wire("mix_q_defer", "m_mix_tick")
+wire("m_mix_tick", "mix_cmd_defer")
 for i in range(12):
     col, row = i % 2, i // 2
     button(

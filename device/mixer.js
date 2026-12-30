@@ -21,12 +21,27 @@ var COLOR_OFF = [0.17, 0.17, 0.17, 1];
 var TEXT_ON = [0, 0, 0, 1];
 var TEXT_OFF = [0.6, 0.6, 0.6, 1];
 // Group mutes match the return's displayed name, ignoring case. "STRINGS + BRASS" is one name.
+// VOX matches LV, BV and BVs exactly (after stripping the send letter). BV and BVs are both
+// kept so sets named either way work; nothing else (e.g. "BV LEAD") is included.
 var GROUPS = [
 	{ id: "drums", label: "DRUMS", names: ["KICK", "SNARE", "PERC", "CYMBALS"] },
 	{ id: "bass", label: "BASS", names: ["BASS"] },
 	{ id: "mus", label: "MUS", names: ["KEYS", "SYNTHS", "GTR", "STRINGS + BRASS", "FX"] },
-	{ id: "vox", label: "VOX", names: ["LV", "BV"] }
+	{ id: "vox", label: "VOX", names: ["LV", "BV", "BVs"] }
 ];
+// clip_trigger_quantization -> beats in one bar (4/4 bar = 4). Triplets are 2/3 of the parent.
+// 0 = None (immediate). Same enum PLAY's clip launches follow via Global Quantization.
+var QUANT_PERIOD = [
+	0,
+	8, 4, 2, 1,           // 8 / 4 / 2 / 1 Bar
+	0.5, 1 / 3,          // 1/2, 1/2T
+	0.25, 1 / 6,         // 1/4, 1/4T
+	0.125, 1 / 12,       // 1/8, 1/8T
+	0.0625, 1 / 24,      // 1/16, 1/16T
+	0.03125              // 1/32
+];
+var BLINK_MS = 250;
+var unmuteTarget = null; // song time at which a queued UNMUTE ALL should fire; null = none
 
 var api = null;
 var tracksWatcher = null;
@@ -285,11 +300,25 @@ function groupById(id) {
 	return null;
 }
 function groupMembers(g) {
-	var found = [], missing = [];
+	var found = [], missing = [], hit = {};
 	for (var n = 0; n < g.names.length; n++) {
-		var hits = findStrips(g.names[n]);
-		if (!hits.length) missing.push(g.names[n]);
-		else for (var h = 0; h < hits.length; h++) found.push(hits[h]);
+		var name = g.names[n];
+		var hits = findStrips(name);
+		if (!hits.length) missing.push(name);
+		else {
+			hit[name.toLowerCase()] = true;
+			for (var h = 0; h < hits.length; h++) found.push(hits[h]);
+		}
+	}
+	// BV and BVs name the same backing-vox return in different sets. Finding either means
+	// the other is not "missing"; when neither exists, report both looked-for names.
+	if (g.id === "vox" && (hit.bv || hit.bvs)) {
+		var kept = [];
+		for (var i = 0; i < missing.length; i++) {
+			var key = missing[i].toLowerCase();
+			if (key !== "bv" && key !== "bvs") kept.push(missing[i]);
+		}
+		missing = kept;
 	}
 	return { found: found, missing: missing };
 }
@@ -346,6 +375,7 @@ function init() {
 	build();
 	dirty = false;
 	ready = true;
+	paintUnmute();
 }
 
 // Sent each time the window is opened, so reopening also picks up renamed tracks.
@@ -361,10 +391,17 @@ function refresh() {
 	if (setIds() !== trackIds) build();
 }
 
+// 50 ms device tick (metro -> deferlow): serves a queued UNMUTE ALL even with the window
+// closed. Live forbids API writes from notifications, so the write happens here.
+function tick() {
+	if (!ready) return;
+	serviceUnmute();
+}
 // Picks up added or moved tracks, and only while the window is visible.
 // Also refits the status line after the window scale changes the box or the font.
 function poll() {
 	if (!ready) return;
+	serviceUnmute();
 	var win = this.patcher.wind;
 	if (!win || !win.visible) return;
 	showStatus();
@@ -452,11 +489,27 @@ function group(id) {
 		if (cur !== mute) api.set("mute", mute);
 	}
 }
-// UNMUTE ALL: unmutes every return in the mixer.
-// Reads each return's mute from Live rather than the stored state, so one press always works.
-function unmuteall() {
-	if (!ready) { post("MIXER: UNMUTE ALL ignored, not ready\n"); return; }
-	refresh();
+// Song time / Global Quantization helpers for UNMUTE ALL. Mute has no Live-side
+// quantization (unlike clip fire used by PLAY), so the mixer schedules the write itself.
+function songPlaying() { return !!first(at("live_set").get("is_playing")); }
+function songTime() { return +first(at("live_set").get("current_song_time")); }
+function songQuant() { return +first(at("live_set").get("clip_trigger_quantization")); }
+function barBeats() {
+	var num = +first(at("live_set").get("signature_numerator"));
+	var den = +first(at("live_set").get("signature_denominator"));
+	if (!(num > 0) || !(den > 0)) return 4;
+	return num * 4 / den;
+}
+function quantPeriodBeats(quant) {
+	var bars = QUANT_PERIOD[quant];
+	if (!bars) return 0;
+	return bars * barBeats();
+}
+function nextQuantBoundary(now, period) {
+	if (!(period > 0)) return now;
+	return Math.ceil(now / period - 1e-9) * period;
+}
+function applyUnmuteAll() {
 	var changed = [];
 	for (var i = 0; i < strips.length; i++) {
 		if (first(at(returnPath(i)).get("mute"))) {
@@ -464,7 +517,73 @@ function unmuteall() {
 			changed.push(strips[i].name);
 		}
 	}
-	post("MIXER: UNMUTE ALL pressed, unmuted " + (changed.length ? changed.join(", ") : "nothing") + "\n");
+	unmuteTarget = null;
+	paintUnmute();
+	post("MIXER: UNMUTE ALL unmuted " + (changed.length ? changed.join(", ") : "nothing") + "\n");
+	return changed;
+}
+function clearUnmuteQueue(status) {
+	if (unmuteTarget === null) return;
+	unmuteTarget = null;
+	paintUnmute();
+	if (status) setStatus(status);
+	post("MIXER: UNMUTE ALL queue cleared\n");
+}
+// Yellow blink while a quantised UNMUTE ALL is waiting for the next Global Quantization
+// boundary, matching the router's pending-lamp pattern. Instant otherwise (idle colours).
+function paintUnmute() {
+	var o = box("unmute_all");
+	var queued = unmuteTarget !== null;
+	var blinkOn = Math.floor(Date.now() / BLINK_MS) % 2 === 0;
+	var lit = queued && blinkOn;
+	paint(o, lit ? COLOR_ACTIVE : COLOR_OFF, lit ? TEXT_ON : TEXT_OFF);
+	// Device-view button varname is "unmute all" (from its parameter shortname).
+	var parent = this.patcher.parentpatcher;
+	var dev = parent ? parent.getnamed("unmute all") : null;
+	if (dev) paint(dev, lit ? COLOR_ACTIVE : COLOR_OFF, lit ? TEXT_ON : TEXT_OFF);
+}
+// Fires a queued UNMUTE ALL at its boundary, or immediately if the transport has stopped.
+// Called from tick() (50 ms, device-wide) so it works with the window closed.
+function serviceUnmute() {
+	if (unmuteTarget === null || !ready) return;
+	if (!songPlaying()) {
+		refresh();
+		applyUnmuteAll();
+		setStatus("");
+		return;
+	}
+	var now = songTime();
+	if (now + 1e-9 >= unmuteTarget) {
+		refresh();
+		applyUnmuteAll();
+		setStatus("");
+		return;
+	}
+	paintUnmute();
+}
+// UNMUTE ALL: unmutes every return in the mixer. Follows Live's Global Quantization, the
+// same setting PLAY's clip launches use. Immediate when stopped or when quantization is
+// None. A second press while queued cancels. Individual M and group mutes stay instant.
+function unmuteall() {
+	if (!ready) { post("MIXER: UNMUTE ALL ignored, not ready\n"); return; }
+	refresh();
+	if (unmuteTarget !== null) {
+		clearUnmuteQueue("");
+		post("MIXER: UNMUTE ALL cancelled\n");
+		return;
+	}
+	var playing = songPlaying();
+	var quant = songQuant();
+	var period = quantPeriodBeats(quant);
+	if (!playing || !period) {
+		applyUnmuteAll();
+		return;
+	}
+	var now = songTime();
+	unmuteTarget = nextQuantBoundary(now, period);
+	paintUnmute();
+	setStatus("UNMUTE ALL queued");
+	post("MIXER: UNMUTE ALL queued for " + unmuteTarget + " (quant " + quant + ")\n");
 }
 // From the device's MIDI-mappable switches: 1 = return playing, 0 = muted. It sets the state
 // rather than flipping it, so a repeated or late message can't invert the mute.
@@ -478,6 +597,7 @@ function active(i, on) {
 }
 function notifydeleted() {
 	ready = false;
+	unmuteTarget = null;
 	unwatch();
 	if (tracksWatcher) tracksWatcher.property = "";
 	if (returnsWatcher) returnsWatcher.property = "";
