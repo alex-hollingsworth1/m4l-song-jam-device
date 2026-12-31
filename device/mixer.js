@@ -384,8 +384,28 @@ function place() {
 
 function scene(n) { curScene = n; }
 
+// Drop a queued UNMUTE ALL without unmuting: used when the device turns off, or when init
+// runs again and must not leave a stale queue / blink / metro.
+function cancelUnmuteQueue() {
+	if (unmuteTarget === null && unmuteServed === null) {
+		disarmUnmuteMetro();
+		return;
+	}
+	unmuteTarget = null;
+	unmuteQuant = null;
+	unmuteServed = null;
+	lastSongTime = null;
+	lastTickMs = null;
+	disarmUnmuteMetro();
+	restoreUnmuteIdle();
+	setStatus("");
+}
+
 // Sent once the device has loaded, so the device's mute buttons work without the window.
 function init() {
+	// Re-init (thisdevice bang, or the window calling opened) must not keep a queued unmute
+	// that no longer has blink/status/metro wired up.
+	cancelUnmuteQueue();
 	if (!api) api = new LiveAPI(function () {}, "live_set");
 	if (!tracksWatcher) {
 		tracksWatcher = new LiveAPI(function () { dirty = true; }, "live_set");
@@ -398,6 +418,12 @@ function init() {
 	build();
 	dirty = false;
 	ready = true;
+}
+
+// Device on/off from live.thisdevice. Off cancels a queued UNMUTE ALL; Live has no pending
+// unmute of its own, so the queue would otherwise fire after the device was turned off.
+function enabled(v) {
+	if (!v) cancelUnmuteQueue();
 }
 
 // Sent each time the window is opened, so reopening also picks up renamed tracks.
@@ -795,12 +821,7 @@ function active(i, on) {
 }
 function notifydeleted() {
 	ready = false;
-	unmuteTarget = null;
-	unmuteQuant = null;
-	unmuteServed = null;
-	lastSongTime = null;
-	lastTickMs = null;
-	disarmUnmuteMetro();
+	cancelUnmuteQueue();
 	unwatch();
 	if (tracksWatcher) tracksWatcher.property = "";
 	if (returnsWatcher) returnsWatcher.property = "";

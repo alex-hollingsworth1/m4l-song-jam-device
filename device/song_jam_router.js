@@ -120,6 +120,7 @@ function nextBoundary(now) {
 function resetToWaiting(status) {
 	S.cur = 0; S.sec = -1; S.mode = ""; S.len = 0;
 	S.flip = false; S.commit = null; S.commitFlip = false; S.dueB = null; S.nextReq = false; S.restart = false;
+	S.probeAt = 0; // do not let a stale start-up probe overwrite this status
 	setStatus(status);
 }
 
@@ -373,8 +374,14 @@ function onTriggered(n, val) {
 			S.dueB = null;
 		}
 	} else if (S.commit && S.commit.scene === n) {
-		adopt(n, Math.round(now / S.bar) * S.bar, S.commitFlip);
-		setStatus(okStatus());
+		// is_triggered dropping is not enough: a cancelled launch also clears the blink.
+		// Only adopt when a track is actually playing that scene.
+		if (sceneIsPlaying(n)) {
+			adopt(n, Math.round(now / S.bar) * S.bar, S.commitFlip);
+			setStatus(okStatus());
+		} else {
+			abandonCommit("Launch cancelled");
+		}
 	}
 }
 function ceilBar(t) { return Math.ceil(t / S.bar - 1e-6) * S.bar; }
@@ -388,6 +395,24 @@ function adopt(n, start, flip) {
 	S.commit = null; S.commitFlip = false; S.dueB = null;
 	S.restart = false; // a restart request is used up by the launch
 }
+// Remember the playing scene without clearing a pending launch (used after reload).
+function softAdopt(n, start) {
+	var m = MAP[n];
+	S.cur = n; S.sec = m.sec; S.mode = m.kind;
+	S.bar = barBeats();
+	S.start = start; S.len = m.beats;
+	S.flip = false;
+	S.restart = false;
+}
+// Drop a pending launch that did not start. Keep the current section if clips are still
+// playing it; otherwise return to waiting.
+function abandonCommit(status) {
+	S.commit = null;
+	S.commitFlip = false;
+	S.dueB = null;
+	if (!S.cur || !anyClipPlaying()) resetToWaiting(status);
+	else setStatus(status);
+}
 
 // ---- firing ----
 function slotVotes() {
@@ -399,10 +424,49 @@ function slotVotes() {
 	}
 	return votes;
 }
+function firedVotes() {
+	var votes = {};
+	var count = songApi.getcount("tracks");
+	for (var t = 0; t < count; t++) {
+		var idx = prop("live_set tracks " + t, "fired_slot_index");
+		if (idx >= 0) votes[idx + 1] = (votes[idx + 1] || 0) + 1;
+	}
+	return votes;
+}
 function anyClipPlaying() {
 	var v = slotVotes();
 	for (var k in v) return true;
 	return false;
+}
+function sceneIsPlaying(n) {
+	var count = songApi.getcount("tracks");
+	for (var t = 0; t < count; t++) {
+		if (prop("live_set tracks " + t, "playing_slot_index") === n - 1) return true;
+	}
+	return false;
+}
+function bestMapped(votes) {
+	var best = 0, bestCount = 0;
+	for (var k in votes) {
+		var n = parseInt(k, 10);
+		if (MAP[n] && votes[k] > bestCount) { best = n; bestCount = votes[k]; }
+	}
+	return best;
+}
+// A mapped scene still blinking after reload: Scene.is_triggered, or else the majority
+// Track.fired_slot_index. Ambiguous multi-scene blinks are ignored.
+function findPendingScene() {
+	var pending = 0, count = 0, key;
+	for (key in MAP) {
+		var n = parseInt(key, 10);
+		if (first(at("live_set scenes " + (n - 1)).get("is_triggered"))) {
+			pending = n;
+			count++;
+		}
+	}
+	if (count === 1) return pending;
+	if (count > 1) return 0;
+	return bestMapped(firedVotes());
 }
 function ensureQuantization() {
 	var song = songApi;
@@ -484,14 +548,24 @@ function tick() {
 		probePlayingScene(now);
 	}
 
+	// Stop All Clips (or similar) while a launch is queued: Live drops the pending fire.
+	if (S.commit && !anyClipPlaying()) {
+		abandonCommit("Clips stopped: launch a scene");
+		render(now);
+		return;
+	}
+
 	// Commit that has not been confirmed by a notification.
 	if (S.commit && now > S.commit.target + 0.5) {
 		if (first(at("live_set scenes " + (S.commit.scene - 1)).get("is_triggered"))) {
 			S.commit.target += S.bar; // Live launches at a later bar line
-		} else {
+		} else if (sceneIsPlaying(S.commit.scene)) {
 			post("ROUTER: launch of scene " + S.commit.scene + " had no notification, assuming it launched\n");
 			adopt(S.commit.scene, S.commit.target, S.commitFlip);
 			setStatus("Launch unconfirmed: check section");
+		} else {
+			post("ROUTER: launch of scene " + S.commit.scene + " cleared without playing\n");
+			abandonCommit("Launch cancelled");
 		}
 	}
 
@@ -544,17 +618,35 @@ function schedule(now, tempo) {
 }
 
 function probePlayingScene(now) {
-	var votes = slotVotes(), best = 0, bestCount = 0;
-	for (var k in votes) {
-		var n = parseInt(k, 10);
-		if (MAP[n] && votes[k] > bestCount) { best = n; bestCount = votes[k]; }
-	}
+	// Do not adopt a playing scene as current while another mapped scene is still blinking:
+	// that pending launch is the truth until Live starts it (or cancels it).
+	if (findPendingScene()) return;
+	var best = bestMapped(slotVotes());
 	if (best) {
 		S.bar = barBeats();
 		adopt(best, Math.floor(now / S.bar + 1e-6) * S.bar, false);
 		setStatus(now < 0.5 ? okStatus() : "Synced mid-play: relaunch for exact timing");
 	} else {
 		setStatus("Waiting: launch a scene");
+	}
+}
+// After init/reload: restore a blinking pending launch, and optionally the playing scene,
+// without calling fire() on what is already playing.
+function restoreAfterReload(now) {
+	var pending = findPendingScene();
+	var playing = bestMapped(slotVotes());
+	S.bar = barBeats();
+	if (pending) {
+		if (playing && playing !== pending) softAdopt(playing, Math.floor(now / S.bar + 1e-6) * S.bar);
+		S.commit = { scene: pending, target: ceilBar(now) };
+		S.commitFlip = false;
+		S.dueB = null;
+		setStatus("Launch pending after reload");
+		return;
+	}
+	if (playing) {
+		adopt(playing, Math.floor(now / S.bar + 1e-6) * S.bar, false);
+		setStatus(now < 0.5 ? okStatus() : "Synced mid-play: relaunch for exact timing");
 	}
 }
 
@@ -655,10 +747,16 @@ function render(now) {
 	}
 	send(2, pending);
 	send(3, bars);
-	send(4, S.enabled ? S.status : "DEVICE OFF: not launching");
+	send(4, statusLine());
 	var want = requestedMode();
 	renderLamp("song", want);
 	renderLamp("jam", want);
+}
+function statusLine() {
+	if (S.enabled) return S.status;
+	// Device off stops new fires from schedule(); a launch already handed to Live still runs.
+	if (S.commit) return "DEVICE OFF: launch already queued";
+	return "DEVICE OFF: not launching";
 }
 
 // ---- messages from the patch ----
@@ -679,7 +777,14 @@ function init() {
 	S.scenesDirty = false;
 	S.namesDirty = false;
 	S.probeAt = 0;
-	render(0);
+	var now = first(songApi.get("current_song_time"));
+	if (first(songApi.get("is_playing"))) {
+		S.wasPlaying = true;
+		restoreAfterReload(now);
+		// Only probe later if restore found neither a pending launch nor a playing scene.
+		if (!S.cur && !S.commit) S.probeAt = Date.now() + 300;
+	}
+	render(now);
 }
 function toggle() {
 	if (!S.ready) return;
