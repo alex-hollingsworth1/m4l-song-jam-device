@@ -384,8 +384,24 @@ function place() {
 
 function scene(n) { curScene = n; }
 
-// Sent once the device has loaded, so the device's mute buttons work without the window.
-function init() {
+// Drop a queued UNMUTE ALL without unmuting: used when the device turns off, or when init
+// runs again and must not leave a stale queue / blink / metro.
+function cancelUnmuteQueue() {
+	if (unmuteTarget === null && unmuteServed === null) {
+		disarmUnmuteMetro();
+		return;
+	}
+	unmuteTarget = null;
+	unmuteQuant = null;
+	unmuteServed = null;
+	lastSongTime = null;
+	lastTickMs = null;
+	disarmUnmuteMetro();
+	restoreUnmuteIdle();
+	setStatus("");
+}
+
+function ensureMixerApi() {
 	if (!api) api = new LiveAPI(function () {}, "live_set");
 	if (!tracksWatcher) {
 		tracksWatcher = new LiveAPI(function () { dirty = true; }, "live_set");
@@ -395,14 +411,38 @@ function init() {
 		returnsWatcher = new LiveAPI(function () { dirty = true; }, "live_set");
 		returnsWatcher.property = "return_tracks";
 	}
+}
+
+// Sent once the device has loaded, so the device's mute buttons work without the window.
+// A real re-init / reload cancels any queued UNMUTE ALL so blink/status/metro cannot go stale.
+function init() {
+	cancelUnmuteQueue();
+	ensureMixerApi();
 	build();
 	dirty = false;
 	ready = true;
 }
 
-// Sent each time the window is opened, so reopening also picks up renamed tracks.
+// Device on/off from live.thisdevice. Off cancels a queued UNMUTE ALL; Live has no pending
+// unmute of its own, so the queue would otherwise fire after the device was turned off.
+function enabled(v) {
+	if (!v) cancelUnmuteQueue();
+}
+
+// Sent each time the window is opened. Refreshes track names/strips without cancelling a
+// queued UNMUTE ALL (opening the window is not a device reload).
 function opened() {
-	init();
+	if (!ready) {
+		init();
+		return;
+	}
+	ensureMixerApi();
+	build();
+	dirty = false;
+	if (unmuteTarget !== null) {
+		setStatus("UNMUTE ALL queued");
+		paintUnmute();
+	}
 }
 
 // Rebuilds if tracks or returns were added, removed or moved, so a button never acts on the
@@ -795,12 +835,7 @@ function active(i, on) {
 }
 function notifydeleted() {
 	ready = false;
-	unmuteTarget = null;
-	unmuteQuant = null;
-	unmuteServed = null;
-	lastSongTime = null;
-	lastTickMs = null;
-	disarmUnmuteMetro();
+	cancelUnmuteQueue();
 	unwatch();
 	if (tracksWatcher) tracksWatcher.property = "";
 	if (returnsWatcher) returnsWatcher.property = "";

@@ -13,12 +13,18 @@ function makeLive(opts = {}) {
   if (opts.removeFirst) L.order.splice(0, opts.removeFirst);
   L.names = Object.assign({}, NAMES, opts.names || {});
   const clipAt = s => (MAPPED.includes(s) || s === 7) ? { length: lens[s] || 32, looping: 1, lq: (opts.badQuant === s) ? 1 : 0 } : null;
+  // playing_slot_index / fired_slot_index mirror Live: first clip is 0, -1 = none, -2 = stop.
   L.playingSlot = [-1, -1, -1];
+  L.firedSlot = [-1, -1, -1];
   L.sceneColor = n => ([3,5,8,12,16,19,22,25,28,29,32,35].includes(n) ? 0xE040C0 : 0x12AB34);
   L.lamp = { song: {}, jam: {} };
   const sceneNumAt = i => L.order[i] - 999;
+  const clearTrig = n => { if (L.trig[n]) { L.trig[n] = 0; notify(n, 0); } };
+  const armFired = n => { L.firedSlot = L.firedSlot.map(() => n - 1); };
+  const clearFired = () => { L.firedSlot = L.firedSlot.map(() => -1); };
   const launch = n => {
     L.log.push([n, L.time]); L.playingSlot = L.playingSlot.map(() => n - 1);
+    clearFired();
     if (L.trig[n]) { L.trig[n] = 0; notify(n, 0); }
     L.pend = null;
   };
@@ -26,10 +32,30 @@ function makeLive(opts = {}) {
   L.fireScene = (n, byUser) => {
     L.fires++;
     if (!byUser) L.routerFires = (L.routerFires || 0) + 1;
-    if (L.pend && L.pend !== n && L.trig[L.pend]) { L.trig[L.pend] = 0; notify(L.pend, 0); }
-    if (!L.playing) { L.playing = 1; L.time = 0; if (!opts.noTrigWhenStopped) { L.trig[n] = 1; notify(n, 1); } launch(n); return; }
-    if (L.quant === 0) { L.log.push([n, L.time, 'IMMEDIATE']); L.playingSlot = L.playingSlot.map(() => n - 1); return; }
-    L.pend = n; L.pendAt = Math.ceil(L.time / 4 - 1e-9) * 4; L.trig[n] = 1; notify(n, 1);
+    if (L.pend && L.pend !== n && L.trig[L.pend]) { clearTrig(L.pend); clearFired(); }
+    if (!L.playing) { L.playing = 1; L.time = 0; if (!opts.noTrigWhenStopped) { L.trig[n] = 1; notify(n, 1); armFired(n); } launch(n); return; }
+    if (L.quant === 0) { L.log.push([n, L.time, 'IMMEDIATE']); L.playingSlot = L.playingSlot.map(() => n - 1); clearFired(); return; }
+    // Quantised fire, including relaunch of the scene already playing: clips keep playing
+    // and the scene/slots stay triggered until the next bar line.
+    L.pend = n; L.pendAt = Math.ceil(L.time / 4 - 1e-9) * 4; L.trig[n] = 1; notify(n, 1); armFired(n);
+  };
+  // Cancel a blinking launch without starting it (Live dropped the fire; nothing is playing it).
+  L.cancelPend = () => {
+    if (!L.pend) return;
+    const n = L.pend;
+    L.pend = null;
+    clearFired();
+    clearTrig(n);
+  };
+  // Clear the blink / fired slots without updating playing_slot_index (Live ordering race).
+  L.clearBlink = (n) => {
+    if (L.pend === n) L.pend = null;
+    clearFired();
+    clearTrig(n);
+  };
+  L.settleCancel = () => {
+    // COMMIT_GRACE_TICKS is 4 in song_jam_router.js
+    for (let i = 0; i < 4; i++) ctx.tick();
   };
   L.adv = (beats, tick) => {
     const end = L.time + beats, step = L.tempo / 60 * 0.05;
@@ -40,14 +66,30 @@ function makeLive(opts = {}) {
       if (tick !== false) ctx.tick();
     }
   };
-  L.stopAll = () => { L.playingSlot = [-1, -1, -1]; };
-  L.stop = () => { L.playing = 0; L.pend = null; L.playingSlot = [-1, -1, -1]; ctx.tick(); };
+  // Stop All Clips: clears playing and triggered slots (Live's Track.stop_all_clips).
+  L.stopAll = () => {
+    L.playingSlot = [-1, -1, -1];
+    clearFired();
+    if (L.pend) { const n = L.pend; L.pend = null; clearTrig(n); }
+  };
+  L.stop = () => {
+    L.playing = 0; L.pend = null; L.playingSlot = [-1, -1, -1]; clearFired();
+    Object.keys(L.trig).forEach(k => { if (L.trig[k]) clearTrig(+k); });
+    ctx.tick();
+  };
   L.insertScene = () => { L.order.splice(2, 0, 9999); L.obs.filter(o => o.property === 'scenes').forEach(o => o.cb(['scenes'])); };
 
   class LiveAPI {
     constructor(cb, p) { this.cb = cb; this.goto(p); this._prop = ''; }
     goto(p) { this.path = p; const m = /^live_set scenes (\d+)/.exec(p); this.scene = m ? +m[1] + 1 : 0; }
-    set property(v) { this._prop = v; this.propertyName = v; if (v) { L.obs.push(this); } else { L.obs = L.obs.filter(o => o !== this); } }
+    set property(v) {
+      this._prop = v; this.propertyName = v;
+      if (v) {
+        L.obs.push(this);
+        // LiveAPI reports the current value when a property is first observed.
+        if (v === 'is_triggered' && this.scene) this.cb(['is_triggered', L.trig[this.scene] || 0]);
+      } else { L.obs = L.obs.filter(o => o !== this); }
+    }
     get property() { return this._prop; }
     getcount(c) { return c === 'scenes' ? L.order.length : L.nTracks; }
     get(n) {
@@ -60,7 +102,11 @@ function makeLive(opts = {}) {
         if (n === 'color') return [L.sceneColor(sceneNumAt(+m[1]))];
         return [-1];
       }
-      if ((m = /^live_set tracks (\d+)$/.exec(p))) return [L.playingSlot[+m[1]]];
+      if ((m = /^live_set tracks (\d+)$/.exec(p))) {
+        if (n === 'fired_slot_index') return [L.firedSlot[+m[1]]];
+        if (n === 'playing_slot_index') return [L.playingSlot[+m[1]]];
+        throw new Error('get ' + p + ' ' + n);
+      }
       if ((m = /^live_set tracks \d+ clip_slots (\d+)$/.exec(p))) return [clipAt(sceneNumAt(+m[1])) ? 1 : 0];
       if ((m = /^live_set tracks \d+ clip_slots (\d+) clip$/.exec(p))) { const c = clipAt(sceneNumAt(+m[1]));
         return [{ color: 0xFF8000, length: c.length, looping: c.looping, launch_quantization: c.lq, launch_mode: 0, legato: 0, is_audio_clip: 0, warping: 1 }[n]]; }
@@ -197,6 +243,107 @@ test('Scan warns about a clip whose launch quantization is not Global', () => {
 test('Re-init after a device save does not fire anything', () => {
   const L = makeLive({ lens: { 14: 32 } }); start(L, 14); L.adv(4); L.ctx.init(); L.adv(2);
   assert.deepStrictEqual(seq(L), [14]);
+});
+test('Reload after a queued launch restores the pending scene and does not relaunch the playing one', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(31.5);
+  assert.strictEqual(L.routerFires, 1);
+  assert.strictEqual(L.pend, 17);
+  assert.strictEqual(L.trig[17], 1);
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17);
+  const firesBefore = L.routerFires;
+  L.ctx.init();
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17, 'pending launch restored after reload');
+  assert.strictEqual(L.ctx.S.cur, 14, 'still remembers the playing scene');
+  assert.strictEqual(L.routerFires, firesBefore, 'must not fire the playing scene again');
+  L.adv(1);
+  assert.deepStrictEqual(seq(L), [14, 17]);
+  assert.strictEqual(L.routerFires, firesBefore, 'Live finishes the original fire; router does not re-fire');
+  assert.strictEqual(L.out[0], 'VERSE INTERLUDE');
+});
+test('A blinking scene that stops blinking with nothing playing is not adopted', () => {
+  // Mid-section manual queue: cancel must not adopt. Avoid the lead window so schedule
+  // does not immediately fire the same destination again on the next tick.
+  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(8);
+  L.fireScene(17, true);
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17);
+  assert.strictEqual(L.playingSlot[0], 13, 'still playing CHORUS 1');
+  L.cancelPend();
+  assert.ok(L.ctx.S.commit, 'commit held briefly while grace ticks run');
+  L.settleCancel();
+  assert.strictEqual(L.ctx.S.commit, null, 'blink cleared without playing drops the commit after grace');
+  assert.strictEqual(L.ctx.S.cur, 14, 'current section kept while its clips still play');
+  assert.ok(/cancelled/i.test(L.ctx.S.status));
+  assert.deepStrictEqual(seq(L), [14], 'cancelled launch must not appear as a launch');
+  assert.strictEqual(L.out[0], 'CHORUS 1');
+});
+test('Stop All Clips while a launch is queued clears the pending launch', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(31.5);
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17);
+  L.stopAll();
+  L.settleCancel();
+  assert.strictEqual(L.ctx.S.commit, null);
+  assert.strictEqual(L.out[0], '--');
+  assert.ok(/stopped|cancelled/i.test(L.out[4]));
+  L.adv(10);
+  assert.deepStrictEqual(seq(L), [14], 'queued scene must not launch after Stop All Clips');
+  assert.strictEqual(L.routerFires, 1);
+});
+test('Launching a mapped scene from silence with the transport running keeps the commit', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } });
+  L.playing = 1; L.time = 1; L.playingSlot = [-1, -1, -1];
+  L.ctx.tick();
+  L.fireScene(14, true);
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 14);
+  assert.strictEqual(L.playingSlot[0], -1, 'still silence while queued');
+  L.ctx.tick(); L.ctx.tick();
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 14, 'silence alone must not drop the commit');
+  L.adv(4);
+  assert.deepStrictEqual(seq(L), [14]);
+  assert.strictEqual(L.out[0], 'CHORUS 1');
+  assert.strictEqual(L.ctx.S.commit, null);
+});
+test('Blink clearing before playing_slot_index updates does not cancel the launch', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(8);
+  L.fireScene(17, true);
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17);
+  // Live sometimes clears the blink a tick before playing_slot_index catches up.
+  L.clearBlink(17);
+  assert.strictEqual(L.playingSlot[0], 13, 'playing_slot still on the old scene');
+  L.ctx.tick(); L.ctx.tick();
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17, 'grace keeps the commit');
+  L.playingSlot = [16, 16, 16];
+  L.ctx.tick();
+  assert.strictEqual(L.ctx.S.commit, null);
+  assert.strictEqual(L.ctx.S.cur, 17);
+  assert.strictEqual(L.out[0], 'VERSE INTERLUDE');
+  assert.deepStrictEqual(seq(L), [14], 'no second fire; Live already had the launch');
+});
+test('Mid-bar manual relaunch of the playing scene adopts at the next bar line', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14);
+  assert.strictEqual(L.ctx.S.start, 0);
+  L.adv(5.1);
+  L.fireScene(14, true);
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 14);
+  assert.strictEqual(L.trig[14], 1);
+  assert.strictEqual(L.firedSlot[0], 13, 'still fired while already playing');
+  assert.strictEqual(L.playingSlot[0], 13);
+  L.ctx.tick(); L.adv(0.4);
+  assert.ok(L.ctx.S.commit, 'must not adopt while the relaunch is still blinking');
+  assert.strictEqual(L.ctx.S.start, 0, 'start must not jump to the current bar early');
+  L.adv(3);
+  assert.deepStrictEqual(seq(L), [14, 14]);
+  assert.strictEqual(L.log[1][1], 8, 'Live relaunches on the next bar line');
+  assert.strictEqual(L.ctx.S.start, 8, 'section clock restarts at that bar line');
+  assert.strictEqual(L.ctx.S.commit, null);
+  L.adv(32);
+  assert.deepStrictEqual(seq(L), [14, 14, 17]);
+  assert.strictEqual(L.log[2][1], 40, 'later auto-launch stays on the corrected grid');
+});
+test('Device off while a launch is queued shows an honest status', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(31.5);
+  L.ctx.enabled(0); L.ctx.tick();
+  assert.strictEqual(L.out[4], 'DEVICE OFF: launch already queued');
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17);
 });
 const GREEN = '18,171,52,255', PINK = '224,64,192,255', DARK = '61,61,61,255', OFF_TEXT = '200,200,200,255';
 test('Lamps use the scene colours, not clip colours', () => {
@@ -970,6 +1117,49 @@ test('Mixer: UNMUTE ALL tick runs with the window closed', () => {
   M.song.time = 8; M.ctx.tick();
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
 });
+test('Mixer: turning the device off while UNMUTE ALL is queued cancels it', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 8);
+  assert.strictEqual(M.metro.running, 1);
+  M.ctx.enabled(0);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+  assert.strictEqual(M.metro.running, 0);
+  assert.notStrictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [], 'must not unmute on cancel');
+  assert.strictEqual(rets[0].mute, 1);
+  M.song.time = 8; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [], 'cancelled queue must not fire later');
+});
+test('Mixer: re-init while UNMUTE ALL is queued clears the stale queue', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.opened();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 8);
+  assert.strictEqual(M.metro.running, 1);
+  assert.strictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
+  M.ctx.init();
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+  assert.strictEqual(M.metro.running, 0);
+  assert.notStrictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
+  assert.strictEqual(rets[0].mute, 1);
+});
+test('Mixer: opening the window while UNMUTE ALL is queued keeps it and still unmutes', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.init();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 8);
+  assert.strictEqual(M.metro.running, 1);
+  M.ctx.opened();
+  assert.strictEqual(M.ctx.unmuteTarget, 8, 'opened() must not cancel the queue');
+  assert.strictEqual(M.metro.running, 1);
+  assert.strictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
+  M.song.time = 8; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+});
 test('Mixer: queued UNMUTE ALL blinks on the window and device buttons', () => {
   const rets = [{ name: 'A - KICK', mute: 1 }];
   const M = makeMixer(rets, [], { song: { playing: 1, time: 1, quant: 4 } }); M.ctx.opened();
@@ -1528,6 +1718,7 @@ test('Device view: long router status messages fit in the two-line status box', 
     'Scene renamed: updates at Stop',
     'UNMUTE ALL queued',
     'Stopped: launch a scene',
+    'DEVICE OFF: launch already queued',
   ];
   for (const msg of msgs) {
     const need = Math.ceil((msg.length * pxPerChar) / boxW);

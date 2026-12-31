@@ -395,6 +395,7 @@ obj("metro", "metro 50", 2, 1, 290, 95, ["bang"])
 obj("defer", "deferlow", 1, 1, 290, 125)
 msg("m_tick", "tick", 290, 155)
 obj("p_enabled", "prepend enabled", 1, 1, 400, 60)
+obj("p_mix_enabled", "prepend enabled", 1, 1, 520, 60)
 obj("js", "js song_jam_router.js", 1, 8, 200, 230)
 wire("thisdevice", "m_init")
 wire("thisdevice", "m_on")
@@ -405,6 +406,9 @@ wire("m_tick", "js")
 wire("m_init", "js")
 wire("thisdevice", "p_enabled", 1)
 wire("p_enabled", "js")
+# Mixer also sees device on/off so a queued UNMUTE ALL is cancelled when the device is off.
+wire("thisdevice", "p_mix_enabled", 1)
+wire("p_mix_enabled", "mix_cmd_defer")
 
 # Device view. Each button sends a bang on press, which drives a single js message.
 button("b_song", "SONG", "Request Song", "Song", [6, 6, 47, 30], 20, 14.0)

@@ -35,13 +35,15 @@ Nothing touches the current clips until that fire, so a mode change can't restar
 ### What the docs confirm and what they don't
 | Item | Status |
 |---|---|
-| `Scene.fire`, `Scene.is_triggered`, `Song.clip_trigger_quantization`, `Track.playing_slot_index` exist | Documented |
+| `Scene.fire`, `Scene.is_triggered`, `Song.clip_trigger_quantization`, `Track.playing_slot_index`, `Track.fired_slot_index` exist | Documented |
 | No Live Set changes from notifications; no Live API on the high-priority thread | Documented |
 | LiveAPI needs `live.thisdevice` before use | Documented |
 | `Scene.fire` obeys Global Quantization | **Not documented**: test 1 |
 | `is_triggered` goes 1 then 0 at the launch | **Assumed from "scene is blinking"**: test 2 |
 | Launching a scene while stopped starts the transport and gives a usable state | **Assumed**, with a fallback that reads playing slots: test 3 |
 | Song time is in quarter notes in non-4/4 meters | **Assumed**; only matters if you aren't in 4/4 |
+| After reload, a still-blinking scene (and/or `fired_slot_index`) means the launch is still pending | **Assumed**; confirmed against the simulator, needs a check in Live |
+| `is_triggered` dropping without that scene in `playing_slot_index` means the launch was cancelled | **Assumed**; simulator models Stop All Clips / dropped fires this way |
 
 ### Assumptions that could cause a wrong transition
 - **Section length.** With no lengths supplied, each scene uses its longest clip. A long pad or a clip longer than the section gives the wrong length. Check the console table, and add a `[N]` bars tag to the scene name where it's wrong.
@@ -99,8 +101,23 @@ The lower half of the main window has one strip per return track, up to 12, name
 - **END:** `OUTRO 2` keeps playing and looping; the router doesn't stop anything. The final stop is yours. SONG is refused from `OUTRO-2-JAM` because there's no next section, so it stays in JAM.
 - **Stop:** clears everything. Nothing fires until a mapped scene is launched. Pressing Play with clips resuming gives a best-guess sync with a warning.
 - **Manual launches:** launching a mapped scene is followed. A `_` scene is ignored and the song clock keeps running. Launching individual clips is not tracked.
-- **Stop All Clips:** detected at the boundary; the router returns to waiting rather than bringing the band back in.
+- **Stop All Clips:** detected at the boundary; the router returns to waiting rather than bringing the band back in. If a launch is already queued (scene blinking), Stop All Clips clears that pending launch as well.
 - **Alternative JAMs:** launch `CHORUS-3-JAM-DRUM-AND-BASS` or `INTRO-JAM-1` by hand and it counts as that section's JAM. To make one the default, rename it to the plain `<NAME> JAM`.
+
+### Device off or reload during a queued launch
+Turning the device off, or saving/reloading it, does not cancel a `Scene.fire` that Live has already accepted. Behaviour:
+
+| Action | Router (scene launch) | Mixer (UNMUTE ALL) |
+|---|---|---|
+| **Device off** while a launch is queued | Live still launches the already-fired scene. The router keeps the pending record and shows `DEVICE OFF: launch already queued`. It will not fire anything new until the device is on again. | The queued unmute is **cancelled**. Mute has no Live-side pending fire, so off must drop the queue, blink, status and metro. |
+| **Reload / re-init** (save device, freeze, or `live.thisdevice` bang) while a scene is blinking | The router restores the pending launch from `Scene.is_triggered` (or `Track.fired_slot_index`), remembers the playing scene, and must **not** call `fire` on what is already playing. When the blink clears, it only adopts the scene if a track's `playing_slot_index` matches; a cancelled blink goes back to waiting / the previous section. | A re-init clears any queued unmute so the UI cannot show a stale `UNMUTE ALL queued` with no metro. |
+
+Deleting the device is unchanged: Live still runs any scene fire it already accepted, and there is no device left to follow it or to serve a queued UNMUTE ALL.
+
+Still needs confirming in Live:
+- A blinking scene after device save/reload still reports `is_triggered` / `fired_slot_index` the way the simulator assumes.
+- Stop All Clips clears both playing and triggered slots before the bar line.
+- Whether `is_triggered` / `fired_slot_index` can clear a tick or two before `playing_slot_index` updates on a real launch (the router keeps the commit for a short grace; confirm the launch is still adopted, not marked cancelled).
 
 ## Manual test plan
 Use a copy of the set, with a click on or audible clips, and the Max Console open. **Tests 1 and 2 decide whether this design holds. Stop if either fails.**
@@ -124,6 +141,6 @@ Use a copy of the set, with a click on or audible clips, and the Max Console ope
 - `OUTRO 2` and `OUTRO-2-JAM` are 42 beats, or 10.5 bars in 4/4, so the scan warns about them. A switch between them lands on the bar line after the 10.5-bar point.
 - The simulator encodes my assumptions about Live, so passing it doesn't prove behaviour in Ableton.
 - A launch misses its bar line only if Live's main thread stalls for over 0.5 s (typically 1 beat) around a boundary. The launch then lands one bar late, and the status shows `LATE`. Closing plug-in windows and heavy UI work reduces this risk.
-- Saving the device, or a preset load, reinitialises it mid-song. It then guesses the phase from the current bar and warns. Relaunch a scene to resync.
-- A launch that has fired can't be cancelled.
+- Saving the device, or a preset load, reinitialises it mid-song. If a scene is still blinking, the pending launch is restored; otherwise it syncs from playing slots and may warn. Relaunch a scene if the bar count looks wrong.
+- A launch that has fired can't be cancelled from the device. If Live drops it (Stop All Clips, or the blink clears with nothing playing that scene), the router forgets the pending launch instead of adopting it.
 - **UNMUTE ALL timing.** Mute has no Live-side quantization (unlike clip fire), so the mixer writes unmute itself. A previous 50 ms tick that only ran after the boundary had passed could land about a tick late and clip the start of a drop. The mixer now arms a 10 ms `defer` metro (`mix_q_metro`, with a real `varname` so `getnamed` can find it) only while queued, starts and stops it with `message(1)` / `message(0)` against the patch's `metro 10`, fires about `UNMUTE_LEAD_MS` (20 ms in `device/mixer.js`) before the boundary, and skips per-return mute reads on the fire path. A press after that early fire is ignored until the served boundary has passed (stop, jump, or loop wrap clear the lock; stop or quantization None while queued do not set the lock). Remaining error is roughly the lead plus one short tick, Live's `current_song_time` update grain, and main-thread defer latency — estimate on the order of tens of milliseconds, not sample-accurate; raise `UNMUTE_LEAD_MS` if the drop still feels late, lower it if bleed before the hit is too obvious. Bar quantizations follow the current meter; note-value quantizations use fixed quarter-note lengths.
