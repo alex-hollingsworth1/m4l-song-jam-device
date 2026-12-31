@@ -35,6 +35,8 @@ function makeLive(opts = {}) {
     if (L.pend && L.pend !== n && L.trig[L.pend]) { clearTrig(L.pend); clearFired(); }
     if (!L.playing) { L.playing = 1; L.time = 0; if (!opts.noTrigWhenStopped) { L.trig[n] = 1; notify(n, 1); armFired(n); } launch(n); return; }
     if (L.quant === 0) { L.log.push([n, L.time, 'IMMEDIATE']); L.playingSlot = L.playingSlot.map(() => n - 1); clearFired(); return; }
+    // Quantised fire, including relaunch of the scene already playing: clips keep playing
+    // and the scene/slots stay triggered until the next bar line.
     L.pend = n; L.pendAt = Math.ceil(L.time / 4 - 1e-9) * 4; L.trig[n] = 1; notify(n, 1); armFired(n);
   };
   // Cancel a blinking launch without starting it (Live dropped the fire; nothing is playing it).
@@ -315,6 +317,27 @@ test('Blink clearing before playing_slot_index updates does not cancel the launc
   assert.strictEqual(L.ctx.S.cur, 17);
   assert.strictEqual(L.out[0], 'VERSE INTERLUDE');
   assert.deepStrictEqual(seq(L), [14], 'no second fire; Live already had the launch');
+});
+test('Mid-bar manual relaunch of the playing scene adopts at the next bar line', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14);
+  assert.strictEqual(L.ctx.S.start, 0);
+  L.adv(5.1);
+  L.fireScene(14, true);
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 14);
+  assert.strictEqual(L.trig[14], 1);
+  assert.strictEqual(L.firedSlot[0], 13, 'still fired while already playing');
+  assert.strictEqual(L.playingSlot[0], 13);
+  L.ctx.tick(); L.adv(0.4);
+  assert.ok(L.ctx.S.commit, 'must not adopt while the relaunch is still blinking');
+  assert.strictEqual(L.ctx.S.start, 0, 'start must not jump to the current bar early');
+  L.adv(3);
+  assert.deepStrictEqual(seq(L), [14, 14]);
+  assert.strictEqual(L.log[1][1], 8, 'Live relaunches on the next bar line');
+  assert.strictEqual(L.ctx.S.start, 8, 'section clock restarts at that bar line');
+  assert.strictEqual(L.ctx.S.commit, null);
+  L.adv(32);
+  assert.deepStrictEqual(seq(L), [14, 14, 17]);
+  assert.strictEqual(L.log[2][1], 40, 'later auto-launch stays on the corrected grid');
 });
 test('Device off while a launch is queued shows an honest status', () => {
   const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(31.5);

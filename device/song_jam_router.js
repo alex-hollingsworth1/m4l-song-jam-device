@@ -463,18 +463,19 @@ function sceneIsFired(n) {
 	}
 	return false;
 }
-// Adopt when the committed scene is playing; keep waiting while it is still blinking;
-// after the blink clears, allow a few ticks for playing_slot_index to catch up, then cancel.
+// Keep waiting while the committed scene is still blinking (including a mid-bar relaunch of
+// the scene already playing). Only after the blink clears, adopt if it is playing, or allow
+// a few ticks for playing_slot_index to catch up, then cancel.
 function confirmOrAbandonCommit(now) {
 	if (!S.commit) return;
 	var n = S.commit.scene;
+	if (sceneIsFired(n)) {
+		S.commitGrace = 0;
+		return;
+	}
 	if (sceneIsPlaying(n)) {
 		adopt(n, Math.round(now / S.bar) * S.bar, S.commitFlip);
 		setStatus(okStatus());
-		return;
-	}
-	if (sceneIsFired(n)) {
-		S.commitGrace = 0;
 		return;
 	}
 	S.commitGrace++;
