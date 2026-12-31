@@ -45,6 +45,16 @@ function makeLive(opts = {}) {
     clearFired();
     clearTrig(n);
   };
+  // Clear the blink / fired slots without updating playing_slot_index (Live ordering race).
+  L.clearBlink = (n) => {
+    if (L.pend === n) L.pend = null;
+    clearFired();
+    clearTrig(n);
+  };
+  L.settleCancel = () => {
+    // COMMIT_GRACE_TICKS is 4 in song_jam_router.js
+    for (let i = 0; i < 4; i++) ctx.tick();
+  };
   L.adv = (beats, tick) => {
     const end = L.time + beats, step = L.tempo / 60 * 0.05;
     while (L.time < end - 1e-9) {
@@ -256,10 +266,11 @@ test('A blinking scene that stops blinking with nothing playing is not adopted',
   assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17);
   assert.strictEqual(L.playingSlot[0], 13, 'still playing CHORUS 1');
   L.cancelPend();
-  assert.strictEqual(L.ctx.S.commit, null, 'is_triggered cleared without playing must drop the commit');
+  assert.ok(L.ctx.S.commit, 'commit held briefly while grace ticks run');
+  L.settleCancel();
+  assert.strictEqual(L.ctx.S.commit, null, 'blink cleared without playing drops the commit after grace');
   assert.strictEqual(L.ctx.S.cur, 14, 'current section kept while its clips still play');
   assert.ok(/cancelled/i.test(L.ctx.S.status));
-  L.ctx.tick();
   assert.deepStrictEqual(seq(L), [14], 'cancelled launch must not appear as a launch');
   assert.strictEqual(L.out[0], 'CHORUS 1');
 });
@@ -267,13 +278,43 @@ test('Stop All Clips while a launch is queued clears the pending launch', () => 
   const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(31.5);
   assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17);
   L.stopAll();
-  L.ctx.tick();
+  L.settleCancel();
   assert.strictEqual(L.ctx.S.commit, null);
   assert.strictEqual(L.out[0], '--');
   assert.ok(/stopped|cancelled/i.test(L.out[4]));
   L.adv(10);
   assert.deepStrictEqual(seq(L), [14], 'queued scene must not launch after Stop All Clips');
   assert.strictEqual(L.routerFires, 1);
+});
+test('Launching a mapped scene from silence with the transport running keeps the commit', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } });
+  L.playing = 1; L.time = 1; L.playingSlot = [-1, -1, -1];
+  L.ctx.tick();
+  L.fireScene(14, true);
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 14);
+  assert.strictEqual(L.playingSlot[0], -1, 'still silence while queued');
+  L.ctx.tick(); L.ctx.tick();
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 14, 'silence alone must not drop the commit');
+  L.adv(4);
+  assert.deepStrictEqual(seq(L), [14]);
+  assert.strictEqual(L.out[0], 'CHORUS 1');
+  assert.strictEqual(L.ctx.S.commit, null);
+});
+test('Blink clearing before playing_slot_index updates does not cancel the launch', () => {
+  const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(8);
+  L.fireScene(17, true);
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17);
+  // Live sometimes clears the blink a tick before playing_slot_index catches up.
+  L.clearBlink(17);
+  assert.strictEqual(L.playingSlot[0], 13, 'playing_slot still on the old scene');
+  L.ctx.tick(); L.ctx.tick();
+  assert.ok(L.ctx.S.commit && L.ctx.S.commit.scene === 17, 'grace keeps the commit');
+  L.playingSlot = [16, 16, 16];
+  L.ctx.tick();
+  assert.strictEqual(L.ctx.S.commit, null);
+  assert.strictEqual(L.ctx.S.cur, 17);
+  assert.strictEqual(L.out[0], 'VERSE INTERLUDE');
+  assert.deepStrictEqual(seq(L), [14], 'no second fire; Live already had the launch');
 });
 test('Device off while a launch is queued shows an honest status', () => {
   const L = makeLive({ lens: { 14: 32, 17: 32 } }); start(L, 14); L.adv(31.5);
@@ -1082,6 +1123,20 @@ test('Mixer: re-init while UNMUTE ALL is queued clears the stale queue', () => {
   assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), []);
   assert.strictEqual(rets[0].mute, 1);
 });
+test('Mixer: opening the window while UNMUTE ALL is queued keeps it and still unmutes', () => {
+  const rets = [{ name: 'A - KICK', mute: 1 }];
+  const M = makeMixer(rets, [], { song: { playing: 1, time: 5.2, quant: 4 } }); M.ctx.init();
+  M.ctx.unmuteall();
+  assert.strictEqual(M.ctx.unmuteTarget, 8);
+  assert.strictEqual(M.metro.running, 1);
+  M.ctx.opened();
+  assert.strictEqual(M.ctx.unmuteTarget, 8, 'opened() must not cancel the queue');
+  assert.strictEqual(M.metro.running, 1);
+  assert.strictEqual(M.obj('status').msgs.set[0], 'UNMUTE ALL queued');
+  M.song.time = 8; M.ctx.tick();
+  assert.deepStrictEqual(M.log.filter(x => x[0] === 'mute'), [['mute', 0, 0]]);
+  assert.strictEqual(M.ctx.unmuteTarget, null);
+});
 test('Mixer: queued UNMUTE ALL blinks on the window and device buttons', () => {
   const rets = [{ name: 'A - KICK', mute: 1 }];
   const M = makeMixer(rets, [], { song: { playing: 1, time: 1, quant: 4 } }); M.ctx.opened();
@@ -1640,6 +1695,7 @@ test('Device view: long router status messages fit in the two-line status box', 
     'Scene renamed: updates at Stop',
     'UNMUTE ALL queued',
     'Stopped: launch a scene',
+    'DEVICE OFF: launch already queued',
   ];
   for (const msg of msgs) {
     const need = Math.ceil((msg.length * pxPerChar) / boxW);

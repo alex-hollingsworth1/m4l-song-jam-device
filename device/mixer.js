@@ -401,11 +401,7 @@ function cancelUnmuteQueue() {
 	setStatus("");
 }
 
-// Sent once the device has loaded, so the device's mute buttons work without the window.
-function init() {
-	// Re-init (thisdevice bang, or the window calling opened) must not keep a queued unmute
-	// that no longer has blink/status/metro wired up.
-	cancelUnmuteQueue();
+function ensureMixerApi() {
 	if (!api) api = new LiveAPI(function () {}, "live_set");
 	if (!tracksWatcher) {
 		tracksWatcher = new LiveAPI(function () { dirty = true; }, "live_set");
@@ -415,6 +411,13 @@ function init() {
 		returnsWatcher = new LiveAPI(function () { dirty = true; }, "live_set");
 		returnsWatcher.property = "return_tracks";
 	}
+}
+
+// Sent once the device has loaded, so the device's mute buttons work without the window.
+// A real re-init / reload cancels any queued UNMUTE ALL so blink/status/metro cannot go stale.
+function init() {
+	cancelUnmuteQueue();
+	ensureMixerApi();
 	build();
 	dirty = false;
 	ready = true;
@@ -426,9 +429,20 @@ function enabled(v) {
 	if (!v) cancelUnmuteQueue();
 }
 
-// Sent each time the window is opened, so reopening also picks up renamed tracks.
+// Sent each time the window is opened. Refreshes track names/strips without cancelling a
+// queued UNMUTE ALL (opening the window is not a device reload).
 function opened() {
-	init();
+	if (!ready) {
+		init();
+		return;
+	}
+	ensureMixerApi();
+	build();
+	dirty = false;
+	if (unmuteTarget !== null) {
+		setStatus("UNMUTE ALL queued");
+		paintUnmute();
+	}
 }
 
 // Rebuilds if tracks or returns were added, removed or moved, so a button never acts on the

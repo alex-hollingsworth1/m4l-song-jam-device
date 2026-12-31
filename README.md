@@ -104,16 +104,20 @@ The lower half of the main window has one strip per return track, up to 12, name
 - **Stop All Clips:** detected at the boundary; the router returns to waiting rather than bringing the band back in. If a launch is already queued (scene blinking), Stop All Clips clears that pending launch as well.
 - **Alternative JAMs:** launch `CHORUS-3-JAM-DRUM-AND-BASS` or `INTRO-JAM-1` by hand and it counts as that section's JAM. To make one the default, rename it to the plain `<NAME> JAM`.
 
-### Device off, reload, or delete during a queued launch
-Turning the device off, saving/reloading it, or deleting it mid-song does not cancel a `Scene.fire` that Live has already accepted. Behaviour:
+### Device off or reload during a queued launch
+Turning the device off, or saving/reloading it, does not cancel a `Scene.fire` that Live has already accepted. Behaviour:
 
 | Action | Router (scene launch) | Mixer (UNMUTE ALL) |
 |---|---|---|
 | **Device off** while a launch is queued | Live still launches the already-fired scene. The router keeps the pending record and shows `DEVICE OFF: launch already queued`. It will not fire anything new until the device is on again. | The queued unmute is **cancelled**. Mute has no Live-side pending fire, so off must drop the queue, blink, status and metro. |
 | **Reload / re-init** (save device, freeze, or `live.thisdevice` bang) while a scene is blinking | The router restores the pending launch from `Scene.is_triggered` (or `Track.fired_slot_index`), remembers the playing scene, and must **not** call `fire` on what is already playing. When the blink clears, it only adopts the scene if a track's `playing_slot_index` matches; a cancelled blink goes back to waiting / the previous section. | A re-init clears any queued unmute so the UI cannot show a stale `UNMUTE ALL queued` with no metro. |
-| **Delete the device** while queued | Same as off for Live's pending scene fire: Live still launches it. The device is gone, so nothing adopts the new section. | Same cancel path as off (`notifydeleted`). |
 
-Still needs confirming in Live: that a blinking scene after device save/reload still reports `is_triggered` / `fired_slot_index` the way the simulator assumes, and that Stop All Clips clears both playing and triggered slots before the bar line.
+Deleting the device is unchanged: Live still runs any scene fire it already accepted, and there is no device left to follow it or to serve a queued UNMUTE ALL.
+
+Still needs confirming in Live:
+- A blinking scene after device save/reload still reports `is_triggered` / `fired_slot_index` the way the simulator assumes.
+- Stop All Clips clears both playing and triggered slots before the bar line.
+- Whether `is_triggered` / `fired_slot_index` can clear a tick or two before `playing_slot_index` updates on a real launch (the router keeps the commit for a short grace; confirm the launch is still adopted, not marked cancelled).
 
 ## Manual test plan
 Use a copy of the set, with a click on or audible clips, and the Max Console open. **Tests 1 and 2 decide whether this design holds. Stop if either fails.**

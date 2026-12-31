@@ -53,6 +53,9 @@ var SONG_COLOR = "";
 var JAM_COLOR = "";
 var FALLBACK_COLORS = { song: 0x3DC300, jam: 0xFF39D4 }; // used if no scene colour can be read
 var BLINK_MS = 250;
+// Ticks to wait after a committed scene stops blinking before treating it as cancelled.
+// Live can clear is_triggered / fired_slot_index a moment before playing_slot_index updates.
+var COMMIT_GRACE_TICKS = 4;
 // ------------------------------------------------------------------------------
 
 var api = null;     // re-pointed with goto; never touched from a notification
@@ -75,6 +78,7 @@ function freshState() {
 		flip: false,         // performer wants the other mode at the next boundary
 		commit: null,        // { scene, target }: fired, Live has not launched it yet
 		commitFlip: false,   // a press during commit applies to the incoming section
+		commitGrace: 0,      // ticks with blink cleared and scene still not playing
 		dueB: null,          // boundary we already intend to act on
 		titles: [], titleSec: -1, names: "", namesDirty: false, renamed: false,
 		nextReq: false, restart: false, lastRestartPress: 0, scenesDirty: false, probeAt: 0, lastTime: null,
@@ -119,7 +123,7 @@ function nextBoundary(now) {
 }
 function resetToWaiting(status) {
 	S.cur = 0; S.sec = -1; S.mode = ""; S.len = 0;
-	S.flip = false; S.commit = null; S.commitFlip = false; S.dueB = null; S.nextReq = false; S.restart = false;
+	S.flip = false; S.commit = null; S.commitFlip = false; S.commitGrace = 0; S.dueB = null; S.nextReq = false; S.restart = false;
 	S.probeAt = 0; // do not let a stale start-up probe overwrite this status
 	setStatus(status);
 }
@@ -371,16 +375,18 @@ function onTriggered(n, val) {
 		if (!S.commit || S.commit.scene !== n) {
 			S.commit = { scene: n, target: ceilBar(now) };
 			S.commitFlip = false;
+			S.commitGrace = 0;
 			S.dueB = null;
 		}
 	} else if (S.commit && S.commit.scene === n) {
-		// is_triggered dropping is not enough: a cancelled launch also clears the blink.
-		// Only adopt when a track is actually playing that scene.
+		// Blink ending is not enough on its own: Live may clear is_triggered before
+		// playing_slot_index updates. Adopt only when a track is playing it; otherwise
+		// leave the commit for tick() to re-check over COMMIT_GRACE_TICKS.
 		if (sceneIsPlaying(n)) {
 			adopt(n, Math.round(now / S.bar) * S.bar, S.commitFlip);
 			setStatus(okStatus());
 		} else {
-			abandonCommit("Launch cancelled");
+			S.commitGrace = 0;
 		}
 	}
 }
@@ -392,7 +398,7 @@ function adopt(n, start, flip) {
 	S.bar = barBeats();
 	S.start = start; S.len = m.beats;
 	S.flip = flip && canSwitch(m.kind, m.sec);
-	S.commit = null; S.commitFlip = false; S.dueB = null;
+	S.commit = null; S.commitFlip = false; S.commitGrace = 0; S.dueB = null;
 	S.restart = false; // a restart request is used up by the launch
 }
 // Remember the playing scene without clearing a pending launch (used after reload).
@@ -409,6 +415,7 @@ function softAdopt(n, start) {
 function abandonCommit(status) {
 	S.commit = null;
 	S.commitFlip = false;
+	S.commitGrace = 0;
 	S.dueB = null;
 	if (!S.cur || !anyClipPlaying()) resetToWaiting(status);
 	else setStatus(status);
@@ -445,6 +452,37 @@ function sceneIsPlaying(n) {
 	}
 	return false;
 }
+// True while Live still shows the scene as triggered: Scene.is_triggered, or any track's
+// fired_slot_index pointing at it. Silence alone must not clear a commit (launch from a
+// stopped Session, arrangement with no Session clips, etc.).
+function sceneIsFired(n) {
+	if (first(at("live_set scenes " + (n - 1)).get("is_triggered"))) return true;
+	var count = songApi.getcount("tracks");
+	for (var t = 0; t < count; t++) {
+		if (prop("live_set tracks " + t, "fired_slot_index") === n - 1) return true;
+	}
+	return false;
+}
+// Adopt when the committed scene is playing; keep waiting while it is still blinking;
+// after the blink clears, allow a few ticks for playing_slot_index to catch up, then cancel.
+function confirmOrAbandonCommit(now) {
+	if (!S.commit) return;
+	var n = S.commit.scene;
+	if (sceneIsPlaying(n)) {
+		adopt(n, Math.round(now / S.bar) * S.bar, S.commitFlip);
+		setStatus(okStatus());
+		return;
+	}
+	if (sceneIsFired(n)) {
+		S.commitGrace = 0;
+		return;
+	}
+	S.commitGrace++;
+	if (S.commitGrace >= COMMIT_GRACE_TICKS) {
+		post("ROUTER: launch of scene " + n + " cleared without playing\n");
+		abandonCommit("Launch cancelled");
+	}
+}
 function bestMapped(votes) {
 	var best = 0, bestCount = 0;
 	for (var k in votes) {
@@ -479,6 +517,7 @@ function fire(n, now) {
 	ensureQuantization();
 	S.commit = { scene: n, target: ceilBar(now) };
 	S.commitFlip = false;
+	S.commitGrace = 0;
 	S.dueB = null;
 	at("live_set scenes " + (n - 1)).call("fire");
 }
@@ -548,26 +587,21 @@ function tick() {
 		probePlayingScene(now);
 	}
 
-	// Stop All Clips (or similar) while a launch is queued: Live drops the pending fire.
-	if (S.commit && !anyClipPlaying()) {
-		abandonCommit("Clips stopped: launch a scene");
-		render(now);
-		return;
-	}
-
 	// Commit that has not been confirmed by a notification.
 	if (S.commit && now > S.commit.target + 0.5) {
-		if (first(at("live_set scenes " + (S.commit.scene - 1)).get("is_triggered"))) {
+		if (sceneIsFired(S.commit.scene)) {
 			S.commit.target += S.bar; // Live launches at a later bar line
+			S.commitGrace = 0;
 		} else if (sceneIsPlaying(S.commit.scene)) {
 			post("ROUTER: launch of scene " + S.commit.scene + " had no notification, assuming it launched\n");
 			adopt(S.commit.scene, S.commit.target, S.commitFlip);
 			setStatus("Launch unconfirmed: check section");
-		} else {
-			post("ROUTER: launch of scene " + S.commit.scene + " cleared without playing\n");
-			abandonCommit("Launch cancelled");
 		}
+		// else: blink already cleared and not playing — confirmOrAbandonCommit handles grace
 	}
+	// Drop a queued launch only once it has stopped blinking and still is not playing
+	// (Stop All Clips clears triggered slots; launching from silence must keep the commit).
+	if (S.commit) confirmOrAbandonCommit(now);
 
 	if (S.nextReq) {
 		S.nextReq = false;
@@ -640,6 +674,7 @@ function restoreAfterReload(now) {
 		if (playing && playing !== pending) softAdopt(playing, Math.floor(now / S.bar + 1e-6) * S.bar);
 		S.commit = { scene: pending, target: ceilBar(now) };
 		S.commitFlip = false;
+		S.commitGrace = 0;
 		S.dueB = null;
 		setStatus("Launch pending after reload");
 		return;
